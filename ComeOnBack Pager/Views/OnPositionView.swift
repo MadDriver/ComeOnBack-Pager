@@ -49,6 +49,8 @@ struct OnPositionView: View {
 /// position under it, and the move-off affordance trailing — the same shape as a lone
 /// controller's row.
 struct OnPositionTeamCellView: View {
+    @EnvironmentObject var pagingVM: PagingViewModel
+
     var unit: TeamUnit
     var body: some View {
         HStack(spacing: Spacing.md) {
@@ -57,7 +59,7 @@ struct OnPositionTeamCellView: View {
                     Text(unit.label).font(.title3.weight(.bold))
                     TeamBadge()
                 }
-                Text(unit.ojti.atTime?.relative() ?? "")
+                Text(unit.ojti.atTime?.relative(to: pagingVM.now()) ?? "")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             .shrinksToFit()

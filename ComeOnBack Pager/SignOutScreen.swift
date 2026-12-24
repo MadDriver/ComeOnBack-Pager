@@ -103,7 +103,7 @@ struct SignOutScreen: View {
                 // Same adaptive grid as SignInScreen, so both screens lay initials out alike.
                 LazyVGrid(columns: columns, spacing: Spacing.lg) {
                     ForEach(controllers) { controller in
-                        let signInTime = controller.signInTime?.relative() ?? ""
+                        let signInTime = controller.signInTime?.relative(to: pagingVM.now()) ?? ""
                         SelectableChip(label: "\(controller.initials) — \(signInTime)",
                                        detail: controller.signOutLoses,
                                        selected: selectedInitials.contains(controller.initials))

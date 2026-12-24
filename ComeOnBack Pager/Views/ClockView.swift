@@ -27,6 +27,7 @@ struct ClockView: View {
      
     var showHourHand = false
     var onMinuteSelected: (Int?) -> Void = {_ in }
+    var now: () -> Date = Date.init
     
     var body: some View {
         GeometryReader { proxy in
@@ -91,9 +92,10 @@ struct ClockView: View {
     
     func updateCurrentTime() {
         let calendar  = Calendar.current
-        let sec = calendar.component(.second, from: Date())
-        let min = calendar.component(.minute, from: Date())
-        let hour = calendar.component(.hour, from: Date())
+        let date = now()
+        let sec = calendar.component(.second, from: date)
+        let min = calendar.component(.minute, from: date)
+        let hour = calendar.component(.hour, from: date)
         self.currentTime = TimeClock(sec: sec, min: min, hour: hour)
     }
     

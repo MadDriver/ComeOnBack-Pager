@@ -17,7 +17,7 @@ struct OnPositionCellView: View {
                 if let position = controller.position, !position.isEmpty {
                     Text(position).font(.body.weight(.semibold))
                 }
-                Text(controller.atTime?.relative() ?? "")
+                Text(controller.atTime?.relative(to: pagingVM.now()) ?? "")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }

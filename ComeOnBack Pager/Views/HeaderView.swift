@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct HeaderView: View {
+    var clock: () -> Date = Date.init
     @State var now = Date()
     @EnvironmentObject var displaySettings: DisplaySettings
     
@@ -34,7 +35,7 @@ struct HeaderView: View {
     
     var updateTimer: Timer {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true, block: { _ in
-            now = Date()
+            now = clock()
         })
     }
     
@@ -47,6 +48,7 @@ struct HeaderView: View {
         }
         .font(.system(.title2).weight(.semibold).monospacedDigit())
         .onAppear {
+            now = clock()
             let _ = updateTimer
         }
     }

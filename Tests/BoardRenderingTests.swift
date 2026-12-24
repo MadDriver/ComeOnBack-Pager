@@ -16,6 +16,9 @@ import XCTest
 final class BoardRenderingTests: XCTestCase {
     private var server: StubServer!
     private var window: UIWindow!
+    /// Every screen's clock. Before the paged times, so none has passed, and equal to none of
+    /// them, so the clock in the picture can't stand in for a missing one.
+    private let now = localTime(10, 5)
 
     private let boardText = [
         "10:10", "10:20", "10:30", "WM", "HD", "MW", "GH", "Alexandria", "Kensington", "Messages", "Teams", "Sign out",
@@ -53,7 +56,7 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     func testBannersOnTheBoardAndInAScreen() async throws {
-        let viewModel = PagingViewModel(api: server.makeClient(), noticeDelay: 0)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now }, noticeDelay: 0)
         await viewModel.refresh()
         let cd = try XCTUnwrap(viewModel.getController(withInitials: "CD"))
         let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
@@ -77,7 +80,7 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     func testAnOldBoardSaysSoOverAForm() async throws {
-        var clock = localTime(10, 5)
+        var clock = now
         let viewModel = PagingViewModel(api: server.makeClient(), now: { clock })
         await viewModel.refresh()
         clock = localTime(10, 6)
@@ -90,8 +93,7 @@ final class BoardRenderingTests: XCTestCase {
     // MARK: - The board changing under a screen
 
     func testAnOpenFormSaysWhatChangedMeanwhile() async throws {
-        let now = localTime(10, 5) // after 10:10 the page would be refused for being late
-        let viewModel = PagingViewModel(api: server.makeClient(), now: { now })
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
         await viewModel.refresh()
         let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
         try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel))
@@ -123,7 +125,7 @@ final class BoardRenderingTests: XCTestCase {
     // MARK: - Helpers
 
     private func board() -> some View {
-        HomeScreen(api: server.makeClient())
+        HomeScreen(api: server.makeClient(), now: { [now] in now })
             .environmentObject(SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore())))
     }
 
