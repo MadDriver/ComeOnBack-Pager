@@ -295,7 +295,7 @@ struct PagingView: View {
 
     @ViewBuilder
     private var rightClockView: some View {
-        ClockView(selectedMinute: clockBeBackMinutes, onMinuteSelected: newMinuteSelected)
+        ClockView(selectedMinute: clockBeBackMinutes, onMinuteSelected: newMinuteSelected, now: pagingVM.now)
             .frame(maxWidth: 360)
             .aspectRatio(1, contentMode: .fit)
 

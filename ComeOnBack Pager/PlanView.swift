@@ -114,7 +114,7 @@ struct PlanView: View {
                         // aspectRatio before frame: ClockView is a GeometryReader, so with
                         // the frame first it claimed a full-width square inside the
                         // ScrollView and pushed itself far below the picker.
-                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected)
+                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected, now: pagingVM.now)
                             .aspectRatio(1, contentMode: .fit)
                             .frame(maxWidth: 360)
                         VStack(spacing: Spacing.sm) {

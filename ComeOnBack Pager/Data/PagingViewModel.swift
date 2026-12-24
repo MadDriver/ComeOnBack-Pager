@@ -38,7 +38,8 @@ final class PagingViewModel: ObservableObject {
     let confirmations = PassthroughSubject<ConsoleAction, Never>()
 
     private let api: APIClient
-    private let now: () -> Date
+    /// What the screens show as the current time too, so a test can stop every clock.
+    let now: () -> Date
     private let noticeDelay: TimeInterval
     private var awaitingBoard: [ConsoleAction] = []
 

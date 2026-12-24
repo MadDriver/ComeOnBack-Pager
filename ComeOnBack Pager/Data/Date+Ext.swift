@@ -38,8 +38,8 @@ extension Date {
         return Calendar.current.date(from: dateComps)
     }
     
-    func relative() -> String {
-        let delta = Int(self.timeIntervalSinceNow) * -1
+    func relative(to now: Date = Date()) -> String {
+        let delta = Int(now.timeIntervalSince(self))
         let days = delta / ONEDAY
         let hours = delta / ONEHOUR
         let minutes = (delta - (hours * ONEHOUR)) / 60
