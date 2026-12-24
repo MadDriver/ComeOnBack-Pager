@@ -28,8 +28,8 @@ struct HomeScreen: View {
     @State private var changeTheme = false
     @State private var screenBrightness = 1.0
 
-    init(api: APIClient) {
-        _pagingVM = StateObject(wrappedValue: PagingViewModel(api: api))
+    init(api: APIClient, now: @escaping () -> Date = Date.init) {
+        _pagingVM = StateObject(wrappedValue: PagingViewModel(api: api, now: now))
     }
 
     private var showingError: Binding<Bool> {
@@ -112,7 +112,7 @@ struct HomeScreen: View {
                     .font(.headline)
                     .foregroundStyle(.secondary)
             }
-            HeaderView()
+            HeaderView(clock: pagingVM.now)
                 .layoutPriority(1) // the buttons shrink before the clock does
 
             Spacer()
