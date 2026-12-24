@@ -1,7 +1,7 @@
 name: CI
 
-# PR gate: unsigned compile checks of the XcodeGen-generated project in both
-# configurations. No signing, no secrets — runs on GitHub-hosted macOS runners with a
+# PR gate: Debug build + unit tests, and a Release compile, both unsigned, of the
+# XcodeGen-generated project. No signing, no secrets — runs on GitHub-hosted macOS runners with a
 # released Xcode.
 
 on:
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -36,11 +36,18 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
-      - name: Build (simulator, unsigned)
+      # Simulator names change with the runner image, so take any iPad on a runtime
+      # Xcode 16 supports.
+      - name: Build Debug and run the unit tests (simulator, unsigned)
         run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | contains("iOS-18")) | .value[]
+             | select(.name | startswith("iPad"))][0].udid // empty')
+          [ -n "$UDID" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
           xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO build
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO test
 
   # `#if DEBUG` code vanishes here, so a Debug-only compile check cannot vouch for the
   # shipping build. Same Xcode, SDK and configuration as release.yml's archive, unsigned.

@@ -169,7 +169,7 @@ platform :ios do
 
   # ---------------------------------------------------------------------------
   # CI. GitHub Actions on macos-15 (see .github/workflows/):
-  #   ci.yml      — unsigned compile check (raw xcodebuild, no fastlane)
+  #   ci.yml      — unit tests + unsigned Release compile (raw xcodebuild, no fastlane)
   #   release.yml — v<version> tag → beta_ci → TestFlight
   #   appstore.yml — manual gated prepare/submit
   # ---------------------------------------------------------------------------
