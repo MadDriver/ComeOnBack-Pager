@@ -226,8 +226,11 @@ final class ConsoleFlowTests: XCTestCase {
 
     private func openForm(line: UInt = #line) {
         XCTAssertTrue(row.waitForExistence(timeout: 20), "AB is not on the board", line: line)
-        row.tap()
+        let sent = server.writes.count
+        // On the initials: a tap on the row as a whole goes to its first button, the arrow.
+        row.staticTexts["AB"].tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), "The form did not open", line: line)
+        XCTAssertEqual(server.writes.count, sent, "Opening the form sent something", line: line)
     }
 
     private func choose(_ kind: String) {
