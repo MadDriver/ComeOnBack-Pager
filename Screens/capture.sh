@@ -17,7 +17,9 @@ while true; do
   for request in "$shots"/*.request; do
     [ -e "$request" ] || continue
     name=$(basename "$request" .request)
-    xcrun simctl io "$udid" screenshot "out/$label-ipad-${name%-*}-$size-${name##*-}.png"
+    picture="out/$label-ipad-${name%-*}-$size-${name##*-}.png"
+    xcrun simctl io "$udid" screenshot "$picture"
+    sips -r 270 "$picture" >/dev/null # the simulator saves landscape sideways
     rm "$request"; touch "$shots/$name.done"
   done
   sleep 0.2

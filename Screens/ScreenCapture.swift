@@ -55,12 +55,15 @@ final class ScreenCapture: XCTestCase {
 
         try Data().write(to: folder.appendingPathComponent("\(name).request"))
         let picture = folder.appendingPathComponent("\(name).done").path
-        for _ in 0..<300 where !FileManager.default.fileExists(atPath: picture) {
+        // Moving on before the picture is taken would put the next screen under this name.
+        for _ in 0..<1800 where !FileManager.default.fileExists(atPath: picture) {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: picture), "No picture of \(name)")
+        guard FileManager.default.fileExists(atPath: picture) else { throw NoPicture(screen: name) }
     }
 }
+
+private struct NoPicture: Error { let screen: String }
 
 // MARK: - Invented data
 
