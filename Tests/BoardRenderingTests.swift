@@ -90,7 +90,8 @@ final class BoardRenderingTests: XCTestCase {
     // MARK: - The board changing under a screen
 
     func testAnOpenFormSaysWhatChangedMeanwhile() async throws {
-        let viewModel = PagingViewModel(api: server.makeClient())
+        let now = localTime(10, 5) // after 10:10 the page would be refused for being late
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { now })
         await viewModel.refresh()
         let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
         try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel))
