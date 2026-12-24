@@ -36,6 +36,8 @@ final class StubServer: @unchecked Sendable {
     private var boardResponse: StubResponse = .http(200, #"{"name":"Test","areas":[]}"#)
     private var writeResponse: StubResponse = .ok
     private var gate: DispatchSemaphore?
+    private var boardGateValue: DispatchSemaphore?
+    private var writeHook: (@Sendable () -> Void)?
 
     /// The answer to `GET /api/v3/TST`.
     var board: StubResponse {
@@ -53,15 +55,39 @@ final class StubServer: @unchecked Sendable {
         set { lock.withLock { gate = newValue } }
     }
 
+    /// When set, a board fetch is answered with the board as it was when the fetch
+    /// arrived, but only after a signal.
+    var boardGate: DispatchSemaphore? {
+        get { lock.withLock { boardGateValue } }
+        set { lock.withLock { boardGateValue = newValue } }
+    }
+    /// Runs when a write arrives, to change the board as the real server would even if
+    /// its reply is then lost.
+    var onWrite: (@Sendable () -> Void)? {
+        get { lock.withLock { writeHook } }
+        set { lock.withLock { writeHook = newValue } }
+    }
+
     var requests: [RecordedRequest] { lock.withLock { recorded } }
     var writes: [RecordedRequest] { requests.filter { !$0.path.isEmpty } }
     var boardFetches: [RecordedRequest] { requests.filter { $0.path.isEmpty } }
 
     fileprivate func answer(_ request: RecordedRequest) -> StubResponse {
-        lock.withLock { recorded.append(request) }
-        if request.path.isEmpty { return board }
-        writeGate?.wait()
-        return write
+        if request.path.isEmpty {
+            let (response, gate) = lock.withLock {
+                recorded.append(request)
+                return (boardResponse, boardGateValue)
+            }
+            gate?.wait()
+            return response
+        }
+        onWrite?()
+        let (response, gate) = lock.withLock {
+            recorded.append(request)
+            return (writeResponse, self.gate)
+        }
+        gate?.wait()
+        return response
     }
 
     func makeClient(
