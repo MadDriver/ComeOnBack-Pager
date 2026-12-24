@@ -159,7 +159,8 @@ final class BoardRenderingTests: XCTestCase {
         for string in expected {
             XCTAssertTrue(text.contains(string), "\(name): no \(string) in: \(text)", line: line)
         }
-        // Attached to a word: the menu button is itself three dots.
-        XCTAssertNil(text.range(of: #"\w(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
+        // Attached to a word or time: the menu button is itself three dots, and the clock's
+        // ticks can read as "l.l...".
+        XCTAssertNil(text.range(of: #"[\w:]{2}(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
     }
 }
