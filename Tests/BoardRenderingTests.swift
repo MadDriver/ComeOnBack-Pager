@@ -111,6 +111,39 @@ final class BoardRenderingTests: XCTestCase {
         )
     }
 
+    // MARK: - The page form's buttons
+
+    func testCancelPageIsClearOfThePageButton() async throws {
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        await viewModel.refresh()
+        let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+        let team = try XCTUnwrap(viewModel.teamUnits.first { $0.id == 3 })
+        for (who, target) in [("one", PageTarget.controller(ab)), ("team", .team(team))] {
+            for (how, width, size) in [
+                ("default", 1024, DynamicTypeSize.large), ("largest-text", 1024, .accessibility5),
+                ("half-width", 512, .large), ("half-width-largest-text", 512, .accessibility5),
+            ] {
+                let name = "form-\(who)-\(how)"
+                let form = NavigationStack { PagingView(target: target) }.environmentObject(viewModel)
+                try await show(form, at: size, width: CGFloat(width))
+                let image = try await settledPicture()
+                attach(image, name)
+                let buttons = try PictureButtons(try XCTUnwrap(image.cgImage), size: window.bounds.size)
+                guard let page = buttons.frame(where: { $0 == "Page" }),
+                      let cancel = buttons.frame(where: { $0.contains("Cancel page") })
+                else {
+                    XCTFail("\(name): not both buttons in: \(buttons.text)")
+                    continue
+                }
+                let gap = max(
+                    page.minX - cancel.maxX, cancel.minX - page.maxX, page.minY - cancel.maxY, cancel.minY - page.maxY
+                )
+                XCTAssertGreaterThanOrEqual(gap, 16, "\(name): Page \(page), Cancel page \(cancel)")
+                XCTAssertGreaterThanOrEqual(cancel.height, 44, "\(name): too low to tap safely")
+            }
+        }
+    }
+
     func testComingBackToTheFrontRefreshesAtOnce() async throws {
         try await show(board())
         for _ in 0..<400 where server.boardFetches.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
@@ -180,11 +213,11 @@ final class BoardRenderingTests: XCTestCase {
         try await assertShown(name, contains: expected, line: line)
     }
 
-    private func show(_ view: some View, at size: DynamicTypeSize = .large) async throws {
+    private func show(_ view: some View, at size: DynamicTypeSize = .large, width: CGFloat = 1024) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window?.isHidden = true
         window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 768)
         window.rootViewController = UIHostingController(rootView: view.dynamicTypeSize(size).preferredColorScheme(.dark))
         window.makeKeyAndVisible()
     }
@@ -193,11 +226,15 @@ final class BoardRenderingTests: XCTestCase {
         _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
     ) async throws {
         let (image, text) = try await read(until: expected)
+        attach(image, name)
+        check(text, name, contains: expected, hasDial: hasDial, line: line)
+    }
+
+    private func attach(_ image: UIImage, _ name: String) {
         let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        check(text, name, contains: expected, hasDial: hasDial, line: line)
     }
 
     private func check(

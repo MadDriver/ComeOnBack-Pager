@@ -1,0 +1,72 @@
+//
+//  PictureButtons.swift
+//  ComeOnBackPagerTests
+//
+//  Finds a button in a picture by the words on it: its frame is the evenly filled shape
+//  around them, whatever lies on top of it.
+//
+
+import CoreGraphics
+import Vision
+
+struct PictureButtons {
+    private let words: [(text: String, box: CGRect)]
+    private let width: Int
+    private let height: Int
+    private let pixels: [UInt8]
+
+    /// `size` is in points, as are all frames.
+    init(_ image: CGImage, size: CGSize) throws {
+        let (width, height) = (Int(size.width), Int(size.height))
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        words = (request.results ?? []).compactMap { line in
+            guard let text = line.topCandidates(1).first?.string else { return nil }
+            let box = line.boundingBox // in fractions, from the bottom left
+            return (text, CGRect(
+                x: box.minX * size.width, y: (1 - box.maxY) * size.height,
+                width: box.width * size.width, height: box.height * size.height
+            ))
+        }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            CGContext(
+                data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        (self.width, self.height, self.pixels) = (width, height, pixels)
+    }
+
+    var text: String { words.map(\.text).joined(separator: " | ") }
+
+    /// The frame of the button whose words match, or nil if no such words are in the picture.
+    func frame(where matches: (String) -> Bool) -> CGRect? {
+        guard let box = words.first(where: { matches($0.text) })?.box else { return nil }
+        return filledShape(at: Int(box.midX), Int(box.minY) - 3)
+    }
+
+    /// The box around all points connected to this one that have its color.
+    private func filledShape(at x: Int, _ y: Int) -> CGRect? {
+        guard (0..<width).contains(x), (0..<height).contains(y) else { return nil }
+        let color = (0..<3).map { Int(pixels[(y * width + x) * 4 + $0]) }
+        var seen = [Bool](repeating: false, count: width * height)
+        var next = [y * width + x]
+        var (left, right, top, bottom) = (x, x, y, y)
+        seen[next[0]] = true
+        while let point = next.popLast() {
+            let (x, y) = (point % width, point / width)
+            (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), max(bottom, y))
+            for (x, y) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                guard (0..<width).contains(x), (0..<height).contains(y) else { continue }
+                let point = y * width + x
+                guard !seen[point], (0..<3).allSatisfy({ abs(Int(pixels[point * 4 + $0]) - color[$0]) <= 6 }) else { continue }
+                seen[point] = true
+                next.append(point)
+            }
+        }
+        return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
+    }
+}
