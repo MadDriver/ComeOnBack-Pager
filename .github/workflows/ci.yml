@@ -72,8 +72,8 @@ jobs:
 
   # `#if DEBUG` code vanishes here, so a Debug-only compile check cannot vouch for the
   # shipping build. Same Xcode, SDK and configuration as release.yml's archive, unsigned.
-  # On an Intel runner: it builds the same device code, and those start at once while the
-  # Apple silicon ones are often short. It must not start a simulator, which is slow there.
+  # On an Intel runner: it builds the same device code, those are usually free sooner, and it
+  # leaves the scarcer Apple silicon ones to the tests. No simulators there, they are slow.
   release-build:
     runs-on: macos-15-intel
     steps:
