@@ -119,6 +119,7 @@ struct AvailableCellView: View {
     }
 }
 
+#if DEBUG
 struct StripView_Previews: PreviewProvider {
     static var previews: some View {
         List {
@@ -128,3 +129,4 @@ struct StripView_Previews: PreviewProvider {
         .environmentObject(PagingViewModel.preview)
     }
 }
+#endif
