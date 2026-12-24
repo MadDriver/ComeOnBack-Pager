@@ -1,0 +1,56 @@
+name: Screens
+
+# Pictures of every screen, light and dark, with invented data. This branch holds only the
+# capture code and is not meant to be merged. To capture another version, change
+# Screens/app-ref ("<commit or branch> <label>") and push.
+
+on:
+  push:
+    branches: [ipad-screens]
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { size: '10.2', device: 'iPad (9th generation)' }
+          - { size: '11', device: 'iPad Pro 11-inch (M4)' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: capture
+
+      - id: app
+        run: read -r ref _ < capture/Screens/app-ref; echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          fetch-depth: 0
+
+      # Xcode 26, as release.yml uses, so the controls look as they do in the released app.
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+
+      - name: Capture
+        working-directory: app
+        run: |
+          git checkout "$(git rev-parse --verify "origin/${{ steps.app.outputs.ref }}" 2>/dev/null || echo "${{ steps.app.outputs.ref }}")"
+          rm -rf Screens
+          cp -R ../capture/Screens Screens
+          mv Screens/screens.yml screens.yml
+          brew install xcodegen
+          Screens/capture.sh "${{ matrix.device }}" "${{ matrix.size }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-${{ matrix.size }}
+          path: app/out
+          retention-days: 14

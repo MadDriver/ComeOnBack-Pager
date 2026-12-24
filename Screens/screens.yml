@@ -1,0 +1,30 @@
+# Added next to the app's own project.yml by the Screens workflow.
+include:
+  - project.yml
+
+targets:
+  PagerScreens:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Screens
+        includes: ["*.swift"]
+    dependencies:
+      - target: ComeOnBack Pager
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: co.amalgamated.ComeOnBackPager.Screens
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "2"
+
+schemes:
+  PagerScreens:
+    build:
+      targets:
+        ComeOnBack Pager: all
+        PagerScreens: [test]
+    test:
+      config: Debug
+      targets:
+        - PagerScreens
