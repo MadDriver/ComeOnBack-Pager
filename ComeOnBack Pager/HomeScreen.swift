@@ -14,6 +14,7 @@ class DisplaySettings: ObservableObject {
 
 struct HomeScreen: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "Home View")
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var sessionStore: SessionStore
     @StateObject private var pagingVM: PagingViewModel
     @StateObject private var displaySettings = DisplaySettings()
@@ -85,6 +86,10 @@ struct HomeScreen: View {
             // Single ~4s ETag-conditional poll of the whole board; auto-cancelled when
             // this screen is torn down (logout / revoke).
             await pagingVM.poll()
+        }
+        .onChange(of: scenePhase) { phase in
+            // The poll may still be sleeping.
+            if phase == .active { Task { await pagingVM.refresh() } }
         }
         .refreshable {
             await pagingVM.refresh()

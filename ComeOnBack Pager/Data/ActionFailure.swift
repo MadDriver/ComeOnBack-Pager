@@ -20,6 +20,10 @@ struct ActionFailure: Identifiable, Equatable {
     var date: Date
     /// When the requested clock time passes.
     var deadline: Date?
+    /// Retry only while the board is still at this version (its ETag). Once it has moved, the
+    /// write may have gone through and been undone, which looks the same as never having
+    /// arrived. Nil when it certainly was not applied.
+    var onlyAtVersion: String? = nil
     /// The board has been fetched since the attempt, so what it shows counts as evidence.
     var boardFetchedSince = false
 
@@ -29,7 +33,7 @@ struct ActionFailure: Identifiable, Equatable {
 
 /// What the person can safely do about a failure now.
 enum FailureAdvice: Equatable {
-    /// Nothing it concerns has changed, so sending it again is still what was meant.
+    /// Nothing that matters to it has changed, so sending it again is still what was meant.
     case retry
     case timePassed(String)
     case boardChanged
