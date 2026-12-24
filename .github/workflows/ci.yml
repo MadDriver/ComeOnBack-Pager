@@ -18,6 +18,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  XCODEGEN_VERSION: 2.49.1
+  XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+
 jobs:
   test:
     runs-on: macos-15
@@ -31,24 +35,33 @@ jobs:
         with:
           xcode-version: '16'
 
-      - name: Generate the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
-
-      # Simulator names change with the runner image, so take any iPad on a runtime
-      # Xcode 16 supports.
-      - name: Build Debug and run the unit tests (simulator, unsigned)
+      # The first start of a simulator takes longer than the build, so it starts now and
+      # xcodebuild waits for it only if it is not ready by then. Simulator names change with
+      # the runner image, so take any iPad on a runtime Xcode 16 supports.
+      - name: Start an iPad simulator in the background
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available -j | jq -r '
             [.devices | to_entries[] | select(.key | contains("iOS-18")) | .value[]
              | select(.name | startswith("iPad"))][0].udid // empty')
           [ -n "$UDID" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          nohup xcrun simctl boot "$UDID" > "$RUNNER_TEMP/simulator.log" 2>&1 &
+
+      - name: Generate the Xcode project
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+
+      - name: Build Debug and run the unit tests (simulator, unsigned)
+        run: |
           xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
             -destination "platform=iOS Simulator,id=$UDID" \
             -resultBundlePath Tests.xcresult \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO test
+            -configuration Debug CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
 
       # What BoardRenderingTests drew (made-up data), for looking at a layout change.
       - name: Export the rendered screens
@@ -65,8 +78,10 @@ jobs:
 
   # `#if DEBUG` code vanishes here, so a Debug-only compile check cannot vouch for the
   # shipping build. Same Xcode, SDK and configuration as release.yml's archive, unsigned.
+  # On an Intel runner: it builds the same device code, and those start at once while the
+  # Apple silicon ones are often short. It must not start a simulator, which is slow there.
   release-build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -77,11 +92,14 @@ jobs:
 
       - name: Generate the Xcode project
         run: |
-          brew install xcodegen
-          xcodegen generate
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Build Release (device SDK, unsigned)
         run: |
           xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
             -destination 'generic/platform=iOS' \
-            -configuration Release CODE_SIGNING_ALLOWED=NO build
+            -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
