@@ -163,7 +163,8 @@ extension ActionFailure {
         case .timePassed(let time):
             return "\(reason) \(time) has passed: check \(action.subject) before doing anything more."
         case .boardChanged:
-            return "\(reason) The board has changed since: check \(action.subject) before doing anything more."
+            return "\(reason) \(change ?? "The board has changed since"): "
+                + "check \(action.subject) before doing anything more."
         case .useMessages:
             return reason + (outcomeUnknown
                 ? " Check with \(action.subject) before sending it again from Messages."

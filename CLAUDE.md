@@ -101,6 +101,8 @@ scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read
 - Board writes from a view go through `PagingViewModel.perform(_ action: ConsoleAction)`,
   which records a failure for `ActionBanners` to show. Close a screen only when it
   returns true. A new screen that writes needs `.actionBanners(ownActions:onConfirmed:)`.
+- A form for a page, move or plan sends the people as they were when it opened (`openedOn`),
+  so `perform` notices what another console changed meanwhile.
 - The API has no duplicate check. A new `ConsoleAction` case must say in
   `ActionStanding.swift` when the board shows it as done and when resending is still safe.
 - Edits go in a worktree dir, never `.bare/`. Secrets are gitignored — never commit them.

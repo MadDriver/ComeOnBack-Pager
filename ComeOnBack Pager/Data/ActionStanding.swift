@@ -91,8 +91,8 @@ extension ConsoleAction {
                 && !board.trainingTeams.contains { pair.contains($0.ojti) || pair.contains($0.trainee) }
         case .splitTeam(let unit):
             return board.isUnchanged(.team(unit))
-        case .createPlan(let position, _, let existing, let overwrite, _):
-            return board.plan(forPosition: position) == existing && (overwrite || existing == nil)
+        case .createPlan(let position, _, let existing, _, _):
+            return board.plan(forPosition: position) == existing
         case .assignPlan(let plan, let target):
             return board.current(plan) == plan && board.isUnchanged(target)
         case .adoptPlan(let plan, let controller, let page):
@@ -102,6 +102,27 @@ extension ConsoleAction {
         case .sendMessage(_, let controllers, _):
             return controllers.allSatisfy { board.current($0)?.status.isSignedIn == true }
         }
+    }
+}
+
+extension ConsoleAction {
+    /// What happened to the people it concerns since it was asked for: "AB has since been
+    /// paged for 10:20 LC2". Nil when it is something else that changed.
+    func change(on board: Facility) -> String? {
+        let people: [Controller]
+        switch self {
+        case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
+             .moveOffPosition(let target), .assignPlan(_, let target):
+            people = target.members
+        case .acknowledge(let controller):
+            people = [controller]
+        case .splitTeam(let unit):
+            people = [unit.ojti, unit.trainee]
+        default:
+            return nil
+        }
+        let changes = people.compactMap { $0.change(on: board) }
+        return changes.isEmpty ? nil : changes.joined(separator: ", ")
     }
 }
 
@@ -118,6 +139,31 @@ extension Controller {
         status == other.status && atTime == other.atTime && signInTime == other.signInTime
             && beBack == other.beBack && position == other.position
     }
+
+    fileprivate func change(on board: Facility) -> String? {
+        guard let current = board.current(self) else { return "\(initials) is no longer on the board" }
+        guard !current.isInSameState(as: self) else { return nil }
+        switch current.status {
+        case .NOT_SIGNED_IN:
+            return "\(initials) has since signed out"
+        case .ON_POSITION where status != .ON_POSITION:
+            return "\(initials) has since moved on position" + (current.position.map { " \($0)" } ?? "")
+        case .AVAILABLE where status == .PAGED_BACK:
+            return "\(initials) is no longer paged"
+        case .PAGED_BACK:
+            guard let page = current.beBack else { break }
+            guard isPaged(page) else {
+                return "\(initials) has since been paged for \(page.stringValue)"
+                    + (page.forPosition.map { " \($0)" } ?? "")
+            }
+            if page.acknowledged, beBack?.acknowledged == false {
+                return "\(initials) has since acknowledged \(page.stringValue)"
+            }
+        default:
+            break
+        }
+        return "\(initials) has changed since"
+    }
 }
 
 extension Facility {
@@ -125,11 +171,23 @@ extension Facility {
         plannedPositions.first { $0.position.uppercased() == position.uppercased() }
     }
 
+    /// The same person or team as this board has them.
+    func current(_ target: PageTarget) -> PageTarget? {
+        switch target {
+        case .controller(let controller):
+            return current(controller).map { .controller($0) }
+        case .team(let unit):
+            guard let team = trainingTeams.first(where: { $0.id == unit.id }),
+                  let ojti = current(unit.ojti), let trainee = current(unit.trainee) else { return nil }
+            return .team(TeamUnit(team: team, ojti: ojti, trainee: trainee))
+        }
+    }
+
     fileprivate func current(_ controller: Controller) -> Controller? {
         allControllers.first { $0.initials == controller.initials }
     }
 
-    fileprivate func current(_ plan: PlannedPosition) -> PlannedPosition? {
+    func current(_ plan: PlannedPosition) -> PlannedPosition? {
         plannedPositions.first { $0.id == plan.id }
     }
 

@@ -279,7 +279,8 @@ final class PagingViewModel: ObservableObject {
         let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
         return await run(
             action, deadline: action.clockTime?.nearestDate(to: now()),
-            checkingBoardFirst: inDoubt || outdatedBoardDate != nil
+            // A form can have been open while the board changed underneath it.
+            checkingBoardFirst: inDoubt || outdatedBoardDate != nil || standing(of: action) != .unchanged
         )
     }
 
@@ -297,6 +298,7 @@ final class PagingViewModel: ObservableObject {
             return .timePassed(time.stringValue)
         }
         if let version = failure.onlyAtVersion, version != etag { return .boardChanged }
+        if failure.code == "plan_exists" { return .boardChanged } // refused again without overwriting
         if let facility, failure.action.standing(on: facility) == .changed { return .boardChanged }
         return .retry
     }
@@ -358,7 +360,7 @@ final class PagingViewModel: ObservableObject {
     private enum Blocked { case alreadyDone, notSent }
 
     /// Fetch the board before repeating something whose outcome is in doubt, or before acting
-    /// on an old board. Nil when it is still wanted and has not happened.
+    /// on an old board or from a form opened on one. Nil when it is still wanted and has not happened.
     private func reasonNotToSend(_ action: ConsoleAction, deadline: Date?, isRetry: Bool) async -> Blocked? {
         let earlier = failure(for: action)
         let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
@@ -385,7 +387,8 @@ final class PagingViewModel: ObservableObject {
         case .changed:
             record(ActionFailure(
                 action: action, reason: "Nothing was sent.", outcomeUnknown: false,
-                date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true
+                date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true,
+                change: facility.flatMap { action.change(on: $0) }
             ))
             return .notSent
         case .unchanged:

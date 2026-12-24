@@ -20,6 +20,9 @@ struct PlanView: View {
     @State private var timePicker: TimeASAPPicker = .normal
 
     @State private var attempt = UUID()
+    /// The board when the server refused, so the plan the overwrite question is about. A new
+    /// plan needs no such check: the server refuses it if the position has one.
+    @State private var askedOn: Facility?
 
     private let beBackMinutes = ["10", "15", "30", "40"]
     private let positionColumns = [GridItem(.adaptive(minimum: 90))]
@@ -36,14 +39,19 @@ struct PlanView: View {
         position.flatMap { pagingVM.facility?.plan(forPosition: $0) }
     }
 
-    private func planAction(overwrite: Bool) -> ConsoleAction {
+    private var planAction: ConsoleAction {
         .createPlan(position: position ?? "", time: timeString ?? "", existing: existingPlan,
-                    overwrite: overwrite, attempt: attempt)
+                    overwrite: false, attempt: attempt)
     }
-    private var working: Bool { pagingVM.isRunning(planAction(overwrite: false)) }
+    private var overwriteAction: ConsoleAction {
+        .createPlan(position: position ?? "", time: timeString ?? "",
+                    existing: (askedOn ?? pagingVM.facility)?.plan(forPosition: position ?? ""),
+                    overwrite: true, attempt: attempt)
+    }
+    private var working: Bool { pagingVM.isRunning(planAction) }
     /// The server found a plan for this position, so ask whether to overwrite it.
     private var conflict: ActionFailure? {
-        pagingVM.failure(for: planAction(overwrite: false)).flatMap { $0.code == "plan_exists" ? $0 : nil }
+        pagingVM.failure(for: planAction).flatMap { $0.code == "plan_exists" ? $0 : nil }
     }
 
     private var isSubmittable: Bool { !working && position != nil && timeString != nil }
@@ -57,7 +65,7 @@ struct PlanView: View {
                     form
                 }
             }
-            .actionBanners(ownActions: [planAction(overwrite: false)]) { dismiss() }
+            .actionBanners(ownActions: [planAction]) { dismiss() }
             .navigationTitle("Plan a Position")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -181,9 +189,9 @@ struct PlanView: View {
 
     private func create(overwrite: Bool) {
         guard position != nil, timeString != nil else { return }
-        let action = planAction(overwrite: overwrite)
+        let action = overwrite ? overwriteAction : planAction
         Task {
-            if await pagingVM.perform(action) { dismiss() }
+            if await pagingVM.perform(action) { dismiss() } else { askedOn = pagingVM.facility }
         }
     }
 }

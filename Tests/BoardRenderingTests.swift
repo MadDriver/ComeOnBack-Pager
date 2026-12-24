@@ -85,6 +85,37 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(signOut, "old-board", at: .large, contains: ["Board last updated 10:05"])
     }
 
+    // MARK: - Using the screens
+
+    func testAFormOpenWhileSomeoneElsePagesAsksOnceMore() async throws {
+        let viewModel = PagingViewModel(api: server.makeClient())
+        await viewModel.refresh()
+        let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+        try await show(NavigationStack { PagingView(target: .controller(ab)) }.environmentObject(viewModel))
+        server.board = BoardJSON.board(controllers: [BoardJSON.controller("AB", "PAGED_BACK", page: "10:20", for: "LC1")])
+        await viewModel.refresh()
+
+        try press("Page")
+        for _ in 0..<400 where viewModel.failures.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(server.writes.isEmpty)
+        try await assertShown("form-board-changed", contains: ["AB has since been paged for 10:20 LC1"])
+
+        try press("Page")
+        for _ in 0..<400 where server.writes.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(server.writes.map(\.body), [["time": "10:10", "forPosition": "LC2"]], "What was entered is kept")
+    }
+
+    func testComingBackToTheFrontRefreshesAtOnce() async throws {
+        try await show(board(), for: 0)
+        for _ in 0..<400 where server.boardFetches.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        let first = Date()
+        let before = server.boardFetches.count
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+        for _ in 0..<400 where server.boardFetches.count == before { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertGreaterThan(server.boardFetches.count, before)
+        XCTAssertLessThan(Date().timeIntervalSince(first), APIConfig.pollInterval - 0.5, "That was the poll")
+    }
+
     // MARK: - Helpers
 
     private func board() -> some View {
@@ -95,14 +126,35 @@ final class BoardRenderingTests: XCTestCase {
     private func assertReadable(
         _ view: some View, _ name: String, at size: DynamicTypeSize, contains expected: [String], line: UInt = #line
     ) async throws {
+        try await show(view, at: size)
+        try await assertShown(name, contains: expected, line: line)
+    }
+
+    private func show(_ view: some View, at size: DynamicTypeSize = .large, for seconds: Double = 1.5) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window?.isHidden = true
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
         window.rootViewController = UIHostingController(rootView: view.dynamicTypeSize(size).preferredColorScheme(.dark))
         window.makeKeyAndVisible()
-        try await Task.sleep(nanoseconds: 1_500_000_000)
+        try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
 
+    /// Presses a button the way VoiceOver does.
+    private func press(_ label: String, line: UInt = #line) throws {
+        func find(in object: NSObject) -> NSObject? {
+            if object.accessibilityLabel == label, object.accessibilityTraits.contains(.button) { return object }
+            let count = object.accessibilityElementCount()
+            let elements = count == NSNotFound ? [] : (0..<max(count, 0)).compactMap { object.accessibilityElement(at: $0) as? NSObject }
+            let children = elements + ((object as? UIView)?.subviews ?? [])
+            return children.lazy.compactMap { find(in: $0) }.first
+        }
+        let button = try XCTUnwrap(find(in: window), "No button \(label)", line: line)
+        XCTAssertTrue(button.accessibilityActivate(), "\(label) did not respond", line: line)
+    }
+
+    private func assertShown(_ name: String, contains expected: [String], line: UInt = #line) async throws {
+        try await Task.sleep(nanoseconds: 300_000_000)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }

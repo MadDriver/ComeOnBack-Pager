@@ -14,7 +14,6 @@ class DisplaySettings: ObservableObject {
 
 struct HomeScreen: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "Home View")
-    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var sessionStore: SessionStore
     @StateObject private var pagingVM: PagingViewModel
     @StateObject private var displaySettings = DisplaySettings()
@@ -87,9 +86,8 @@ struct HomeScreen: View {
             // this screen is torn down (logout / revoke).
             await pagingVM.poll()
         }
-        .onChange(of: scenePhase) { phase in
-            // The poll may still be sleeping.
-            if phase == .active { Task { await pagingVM.refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await pagingVM.refresh() } // the poll may still be sleeping
         }
         .refreshable {
             await pagingVM.refresh()

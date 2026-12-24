@@ -200,6 +200,93 @@ final class StaleBoardTests: XCTestCase {
         XCTAssertEqual(server.requests.prefix(2).map(\.timeout), [10, 10])
     }
 
+    // MARK: - A form left open while the board refreshes
+
+    func testAFormOpenedBeforeSomeoneElsePagedSendsNothing() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        let action = try pageAB(at: "10:10")
+        serverHas(paged("10:20", for: "LC1"), version: 2)
+        await viewModel.refresh()
+
+        let sent = await viewModel.perform(action)
+
+        XCTAssertFalse(sent)
+        XCTAssertTrue(server.writes.isEmpty)
+        let failure = try onlyFailure()
+        XCTAssertEqual(
+            failure.explanation(viewModel.advice(for: failure)),
+            "Nothing was sent. AB has since been paged for 10:20 LC1: check AB before doing anything more."
+        )
+    }
+
+    func testAFormIsNotHeldBackBecauseOthersChanged() async throws {
+        serverHas(available, BoardJSON.controller("CD", "AVAILABLE"), version: 1)
+        await viewModel.refresh()
+        let action = try pageAB(at: "10:10")
+        serverHas(available, BoardJSON.controller("CD", "ON_POSITION", on: "LC1", minute: 5), version: 2)
+        await viewModel.refresh()
+
+        let sent = await viewModel.perform(action)
+
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.writes.count, 1)
+        XCTAssertTrue(viewModel.failures.isEmpty)
+    }
+
+    func testATeamFormNoticesAChangeToTheTraineeAlone() async throws {
+        let team = BoardJSON.team(3, "AB", "CD")
+        func serverHasTrainee(_ trainee: String, version: Int) {
+            server.board = BoardJSON.board(controllers: [available, trainee], teams: [team], version: version)
+        }
+        serverHasTrainee(BoardJSON.controller("CD", "AVAILABLE"), version: 1)
+        await viewModel.refresh()
+        let opened = try XCTUnwrap(viewModel.facility)
+        let live = PageTarget.team(try XCTUnwrap(viewModel.teamUnits.first))
+        serverHasTrainee(BoardJSON.controller("CD", "PAGED_BACK", page: "SOON"), version: 2)
+        await viewModel.refresh()
+
+        let asOpened = try XCTUnwrap(opened.current(live))
+        for action in [ConsoleAction.page(asOpened, BeBack(timeString: "10:20")), .moveOnPosition(asOpened, position: "LC2")] {
+            let sent = await viewModel.perform(action)
+            XCTAssertFalse(sent)
+            XCTAssertEqual(viewModel.failures.first?.change, "CD has since been paged for SOON")
+        }
+        XCTAssertTrue(server.writes.isEmpty)
+
+        let now = try XCTUnwrap(viewModel.facility?.current(live))
+        let sentOnPurpose = await viewModel.perform(.page(now, BeBack(timeString: "10:20")))
+        XCTAssertTrue(sentOnPurpose)
+        XCTAssertEqual(server.writes.map(\.line), ["POST teams/3/beback"])
+    }
+
+    func testFillingAPlanNoticesThatThePersonWasPagedMeanwhile() async throws {
+        let plan = BoardJSON.plan(7, "LC2", "10:30")
+        server.board = BoardJSON.board(controllers: [available], plans: [plan], version: 1)
+        await viewModel.refresh()
+        let action = ConsoleAction.assignPlan(viewModel.plannedPositions[0], to: .controller(try ab()))
+        server.board = BoardJSON.board(controllers: [paged("10:10", for: "LC1")], plans: [plan], version: 2)
+        await viewModel.refresh()
+
+        await viewModel.perform(action)
+
+        XCTAssertTrue(server.writes.isEmpty)
+        XCTAssertEqual(try onlyFailure().change, "AB has since been paged for 10:10 LC1")
+    }
+
+    func testANewPlanForATakenPositionStillAsksAboutOverwriting() async throws {
+        server.board = BoardJSON.board(controllers: [available], plans: [BoardJSON.plan(7, "LC2", "10:30")], version: 1)
+        await viewModel.refresh()
+        server.write = .error(409, code: "plan_exists", message: "A plan for LC2 already exists.")
+        await viewModel.perform(.createPlan(
+            position: "LC2", time: "10:40", existing: viewModel.plannedPositions[0], overwrite: false, attempt: UUID()
+        ))
+        XCTAssertEqual(server.writes.count, 1)
+        let failure = try onlyFailure()
+        XCTAssertEqual(failure.code, "plan_exists")
+        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+    }
+
     // MARK: - Acknowledging what was on screen
 
     func testAcknowledgeSaysWhatWasOnScreen() async throws {

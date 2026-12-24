@@ -26,6 +26,8 @@ struct ActionFailure: Identifiable, Equatable {
     var onlyAtVersion: String? = nil
     /// The board has been fetched since the attempt, so what it shows counts as evidence.
     var boardFetchedSince = false
+    /// Why it was held back, when that can be put in words.
+    var change: String? = nil
 
     var id: String { action.id }
     var title: String { action.failureTitle }
