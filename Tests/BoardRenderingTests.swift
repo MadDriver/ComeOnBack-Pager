@@ -122,6 +122,50 @@ final class BoardRenderingTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(first), APIConfig.pollInterval - 0.5, "That was the poll")
     }
 
+    // MARK: - When a picture is taken, and what fails
+
+    func testAPictureWaitsForAnAnimationToEnd() async throws {
+        let mover = Mover()
+        try await show(MovingWord(mover: mover))
+        let start = pixels(of: try await settledPicture())
+        let started = Date()
+        withAnimation(.linear(duration: 1)) { mover.arrived = true }
+        let picture = pixels(of: try await settledPicture())
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 1)
+        XCTAssertFalse(picture == start, "Nothing moved")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(pixels(of: draw()) == picture, "Taken before the end")
+    }
+
+    func testAPictureWaitsForTheBoardToArrive() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        server.boardGate = gate
+        try await show(board())
+        let loading = try await settledPicture()
+        XCTAssertFalse(try recognizedText(in: loading).contains("10:10"))
+        Task {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            server.boardGate = nil
+            gate.signal()
+        }
+        check(try await read(until: boardText).text, "late-board", contains: boardText)
+    }
+
+    func testAWrongTimeOnTheBoardFails() async throws {
+        server.board = BoardJSON.board(
+            controllers: [
+                BoardJSON.controller("AB", "PAGED_BACK", page: "10:50", for: "LC2", name: "Alexandria Bartholomew-Kensington"),
+            ]
+        )
+        try await show(board())
+        let text = try await read(until: ["10:50", "Alexandria"]).text
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains("no 10:10 in") }
+        XCTExpectFailure("The board says 10:50", options: options) {
+            check(text, "wrong-time", contains: ["10:10", "Alexandria"])
+        }
+    }
+
     // MARK: - Helpers
 
     private func board() -> some View {
@@ -148,19 +192,17 @@ final class BoardRenderingTests: XCTestCase {
     private func assertShown(
         _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
     ) async throws {
-        // A board still loading looks settled too, so look again until the words are there.
-        let deadline = Date().addingTimeInterval(5)
-        var image = try await settledPicture()
-        var text = try recognizedText(in: image)
-        while !expected.allSatisfy(text.contains), Date() < deadline {
-            image = try await settledPicture()
-            text = try recognizedText(in: image)
-        }
+        let (image, text) = try await read(until: expected)
         let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        check(text, name, contains: expected, hasDial: hasDial, line: line)
+    }
 
+    private func check(
+        _ text: String, _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
+    ) {
         for string in expected {
             XCTAssertTrue(text.contains(string), "\(name): no \(string) in: \(text)", line: line)
         }
@@ -169,15 +211,35 @@ final class BoardRenderingTests: XCTestCase {
         XCTAssertNil(text.range(of: #"\w(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
     }
 
-    /// The window once it has stopped changing, or after two seconds.
+    /// A board still loading looks settled too, so look again until the words are there, or
+    /// for ten seconds.
+    private func read(until expected: [String]) async throws -> (image: UIImage, text: String) {
+        let deadline = Date().addingTimeInterval(10)
+        var image = try await settledPicture()
+        var text = try recognizedText(in: image)
+        while !expected.allSatisfy(text.contains), Date() < deadline {
+            let next = try await settledPicture()
+            guard pixels(of: next) != pixels(of: image) else { continue } // reading is the slow part
+            image = next
+            text = try recognizedText(in: image)
+        }
+        return (image, text)
+    }
+
+    /// The window once it has looked the same three times in a row, 0.1 seconds apart. One
+    /// that never does fails the test: something on it is still moving or loading.
     private func settledPicture() async throws -> UIImage {
-        let deadline = Date().addingTimeInterval(2)
-        var picture = draw(), pixels = self.pixels(of: picture), unchanged = 0
-        while unchanged < 2, Date() < deadline {
+        let deadline = Date().addingTimeInterval(10)
+        var picture = draw(), unchanged = 0
+        while unchanged < 2 {
+            guard Date() < deadline else {
+                XCTFail("The screen was still changing after ten seconds")
+                break
+            }
             try await Task.sleep(nanoseconds: 100_000_000)
-            let next = draw(), nextPixels = self.pixels(of: next)
-            unchanged = nextPixels == pixels ? unchanged + 1 : 0
-            (picture, pixels) = (next, nextPixels)
+            let next = draw()
+            unchanged = pixels(of: next) == pixels(of: picture) ? unchanged + 1 : 0
+            picture = next
         }
         return picture
     }
@@ -188,8 +250,18 @@ final class BoardRenderingTests: XCTestCase {
         }
     }
 
-    private func pixels(of image: UIImage) -> Data? {
-        image.cgImage?.dataProvider?.data as Data?
+    /// Copied into a bitmap of our own, because the picture's own rows may end in unused bytes.
+    private func pixels(of picture: UIImage) -> Data {
+        let image = picture.cgImage!, bytesPerRow = image.width * 4
+        var data = Data(count: bytesPerRow * image.height)
+        data.withUnsafeMutableBytes { bytes in
+            CGContext(
+                data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return data
     }
 
     private func recognizedText(in image: UIImage) throws -> String {
@@ -198,5 +270,17 @@ final class BoardRenderingTests: XCTestCase {
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
+    }
+}
+
+private final class Mover: ObservableObject {
+    @Published var arrived = false
+}
+
+private struct MovingWord: View {
+    @ObservedObject var mover: Mover
+
+    var body: some View {
+        Text("Moving").font(.largeTitle).offset(x: mover.arrived ? 300 : -300)
     }
 }
