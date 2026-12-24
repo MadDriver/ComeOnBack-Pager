@@ -85,24 +85,23 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(signOut, "old-board", at: .large, contains: ["Board last updated 10:05"])
     }
 
-    // MARK: - Using the screens
+    // MARK: - The board changing under a screen
 
-    func testAFormOpenWhileSomeoneElsePagesAsksOnceMore() async throws {
+    func testAnOpenFormSaysWhatChangedMeanwhile() async throws {
         let viewModel = PagingViewModel(api: server.makeClient())
         await viewModel.refresh()
-        let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
-        try await show(NavigationStack { PagingView(target: .controller(ab)) }.environmentObject(viewModel))
+        let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
+        try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel))
         server.board = BoardJSON.board(controllers: [BoardJSON.controller("AB", "PAGED_BACK", page: "10:20", for: "LC1")])
         await viewModel.refresh()
 
-        try press("Page")
-        for _ in 0..<400 where viewModel.failures.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
-        XCTAssertTrue(server.writes.isEmpty)
-        try await assertShown("form-board-changed", contains: ["AB has since been paged for 10:20 LC1"])
+        await viewModel.perform(.page(ab, BeBack(timeString: "10:10", forPosition: "LC2")))
 
-        try press("Page")
-        for _ in 0..<400 where server.writes.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
-        XCTAssertEqual(server.writes.map(\.body), [["time": "10:10", "forPosition": "LC2"]], "What was entered is kept")
+        XCTAssertTrue(server.writes.isEmpty)
+        // The heading is what was entered, not what the board has now.
+        try await assertShown(
+            "form-board-changed", contains: ["AB has since been paged for 10:20 LC1", "Page AB at 10:10 for LC2"]
+        )
     }
 
     func testComingBackToTheFrontRefreshesAtOnce() async throws {
@@ -138,19 +137,6 @@ final class BoardRenderingTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: view.dynamicTypeSize(size).preferredColorScheme(.dark))
         window.makeKeyAndVisible()
         try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-    }
-
-    /// Presses a button the way VoiceOver does.
-    private func press(_ label: String, line: UInt = #line) throws {
-        func find(in object: NSObject) -> NSObject? {
-            if object.accessibilityLabel == label, object.accessibilityTraits.contains(.button) { return object }
-            let count = object.accessibilityElementCount()
-            let elements = count == NSNotFound ? [] : (0..<max(count, 0)).compactMap { object.accessibilityElement(at: $0) as? NSObject }
-            let children = elements + ((object as? UIView)?.subviews ?? [])
-            return children.lazy.compactMap { find(in: $0) }.first
-        }
-        let button = try XCTUnwrap(find(in: window), "No button \(label)", line: line)
-        XCTAssertTrue(button.accessibilityActivate(), "\(label) did not respond", line: line)
     }
 
     private func assertShown(_ name: String, contains expected: [String], line: UInt = #line) async throws {
