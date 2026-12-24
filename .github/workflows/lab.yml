@@ -1,0 +1,81 @@
+name: Speed lab
+# Throwaway timing experiments; this branch is never merged.
+on:
+  push:
+    branches: [ci/speed-lab]
+permissions:
+  contents: read
+env:
+  P: -project ComeOnBack\ Pager.xcodeproj -scheme ComeOnBackPager
+jobs:
+  phases:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_16.4.app; xcrun simctl list runtimes; xcrun simctl list devices available | grep -E "iOS|iPad"; ls -d /Applications/Xcode*; sysctl hw.ncpu hw.memsize; du -sh ~/Library/Developer/CoreSimulator/Devices || true
+      - run: brew install xcodegen && xcodegen generate
+      - name: boot alone
+        run: |
+          U=$(xcrun simctl list devices available -j | jq -r '[.devices|to_entries[]|select(.key|contains("iOS-18"))|.value[]|select(.name|startswith("iPad"))][0].udid')
+          echo "U=$U" >> $GITHUB_ENV
+          time xcrun simctl boot $U
+          time xcrun simctl bootstatus $U -b
+          du -sh ~/Library/Developer/CoreSimulator/Devices/$U
+          for i in 1 2 3 4 5 6; do uptime; sleep 5; done
+          ps -Ao pcpu,comm -r | head -15
+      - name: build alone
+        run: time eval xcodebuild $P -destination "id=$U" -derivedDataPath dd -configuration Debug CODE_SIGNING_ALLOWED=NO -showBuildTimingSummary build-for-testing | tail -40
+      - name: test alone
+        run: time eval xcodebuild $P -destination "id=$U" -derivedDataPath dd -resultBundlePath T.xcresult -configuration Debug CODE_SIGNING_ALLOWED=NO test-without-building | grep -E "Test Suite|passed|failed|Executed"
+      - name: test again
+        run: time eval xcodebuild $P -destination "id=$U" -derivedDataPath dd -resultBundlePath T2.xcresult -configuration Debug CODE_SIGNING_ALLOWED=NO test-without-building | grep -E "Test Suite|passed|failed|Executed"
+      - name: second boot
+        run: |
+          time xcrun simctl shutdown $U
+          time xcrun simctl bootstatus $U -b
+          du -sh ~/Library/Developer/CoreSimulator/Devices/$U
+          xcrun simctl shutdown $U
+          time tar -C ~/Library/Developer/CoreSimulator/Devices -cf - $U | zstd -T0 -3 > d.tzst; ls -l d.tzst
+  overlap:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [split, plain]
+    steps:
+      - uses: actions/checkout@v4
+      - name: boot in the background
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          U=$(xcrun simctl list devices available -j | jq -r '[.devices|to_entries[]|select(.key|contains("iOS-18"))|.value[]|select(.name|startswith("iPad"))][0].udid')
+          echo "U=$U" >> $GITHUB_ENV
+          nohup xcrun simctl bootstatus $U -b > boot.log 2>&1 &
+      - run: brew install xcodegen && xcodegen generate
+      - name: build
+        if: matrix.mode == 'split'
+        run: time eval xcodebuild $P -destination "id=$U" -derivedDataPath dd -configuration Debug CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -showBuildTimingSummary build-for-testing | tail -40
+      - name: wait for boot
+        if: matrix.mode == 'split'
+        run: time xcrun simctl bootstatus $U -b; cat boot.log
+      - name: test
+        if: matrix.mode == 'split'
+        run: time eval xcodebuild $P -destination "id=$U" -derivedDataPath dd -resultBundlePath T.xcresult -configuration Debug CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test-without-building | grep -E "Test Suite|passed|failed|Executed"
+      - name: build and test
+        if: matrix.mode == 'plain'
+        run: time eval xcodebuild $P -destination "id=$U" -derivedDataPath dd -resultBundlePath T.xcresult -configuration Debug CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -showBuildTimingSummary test | grep -vE "^    |^$"
+  release:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ls -d /Applications/Xcode*; xcrun simctl list runtimes; sysctl hw.ncpu hw.memsize
+      - run: brew install xcodegen && xcodegen generate
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: '26' }
+      - name: release
+        run: time eval xcodebuild $P -destination generic/platform=iOS -derivedDataPath dd -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -showBuildTimingSummary build | tail -40
+      - name: release again, clean
+        run: rm -rf dd; time eval xcodebuild $P -destination generic/platform=iOS -derivedDataPath dd -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO -showBuildTimingSummary build | tail -30
