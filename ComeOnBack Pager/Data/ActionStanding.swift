@@ -118,6 +118,8 @@ extension ConsoleAction {
             people = [controller]
         case .splitTeam(let unit):
             people = [unit.ojti, unit.trainee]
+        case .signOut(let controllers, _):
+            people = controllers.filter { board.current($0)?.status != .NOT_SIGNED_IN }
         default:
             return nil
         }
@@ -134,10 +136,17 @@ extension Controller {
             && beBack.forPosition?.uppercased() == page.forPosition?.uppercased()
     }
 
-    /// Same sign-in, same status since the same moment, same page.
+    /// Same sign-in, same status since the same moment, same page. An acknowledgement does not
+    /// count: nobody else's work is undone by acting after it.
     fileprivate func isInSameState(as other: Controller) -> Bool {
         status == other.status && atTime == other.atTime && signInTime == other.signInTime
-            && beBack == other.beBack && position == other.position
+            && Self.unacknowledged(beBack) == Self.unacknowledged(other.beBack) && position == other.position
+    }
+
+    private static func unacknowledged(_ page: BeBack?) -> BeBack? {
+        var page = page
+        page?.acknowledged = false
+        return page
     }
 
     fileprivate func change(on board: Facility) -> String? {
@@ -151,14 +160,11 @@ extension Controller {
         case .AVAILABLE where status == .PAGED_BACK:
             return "\(initials) is no longer paged"
         case .PAGED_BACK:
-            guard let page = current.beBack else { break }
-            guard isPaged(page) else {
-                return "\(initials) has since been paged for \(page.stringValue)"
-                    + (page.forPosition.map { " \($0)" } ?? "")
-            }
-            if page.acknowledged, beBack?.acknowledged == false {
-                return "\(initials) has since acknowledged \(page.stringValue)"
-            }
+            guard let page = current.beBack, !isPaged(page) else { break }
+            return "\(initials) has since been paged for \(page.stringValue)"
+                + (page.forPosition.map { " \($0)" } ?? "")
+        case .AVAILABLE where status == .NOT_SIGNED_IN:
+            return "\(initials) has since signed in"
         default:
             break
         }
@@ -183,7 +189,7 @@ extension Facility {
         }
     }
 
-    fileprivate func current(_ controller: Controller) -> Controller? {
+    func current(_ controller: Controller) -> Controller? {
         allControllers.first { $0.initials == controller.initials }
     }
 

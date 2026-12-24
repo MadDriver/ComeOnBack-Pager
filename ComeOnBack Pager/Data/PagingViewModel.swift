@@ -297,9 +297,11 @@ final class PagingViewModel: ObservableObject {
         if let deadline = failure.deadline, let time = failure.action.clockTime, now() >= deadline {
             return .timePassed(time.stringValue)
         }
-        if let version = failure.onlyAtVersion, version != etag { return .boardChanged }
         if failure.code == "plan_exists" { return .boardChanged } // refused again without overwriting
         if let facility, failure.action.standing(on: facility) == .changed { return .boardChanged }
+        if let version = failure.onlyAtVersion, version != etag {
+            return failure.outcomeUnknown ? .mayBeUndone : .boardChanged
+        }
         return .retry
     }
 
@@ -365,6 +367,8 @@ final class PagingViewModel: ObservableObject {
         let earlier = failure(for: action)
         let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
         let version = earlier?.onlyAtVersion ?? etag
+        // Sending again after the banner said to check is a decision, not a repeat.
+        let wasTold = earlier.map { advice(for: $0) != .retry } ?? false
         guard await refresh() else {
             record(ActionFailure(
                 action: action,
@@ -378,9 +382,7 @@ final class PagingViewModel: ObservableObject {
             ))
             return .notSent
         }
-        var current = standing(of: action)
-        if current == .unchanged, earlier?.outcomeUnknown == true, version != etag { current = .changed }
-        switch current {
+        switch standing(of: action) {
         case .done:
             failures.removeAll { $0.id == action.id }
             return .alreadyDone
@@ -392,6 +394,13 @@ final class PagingViewModel: ObservableObject {
             ))
             return .notSent
         case .unchanged:
+            if earlier?.outcomeUnknown == true, !wasTold, version != etag {
+                record(ActionFailure(
+                    action: action, reason: "Nothing was sent now.", outcomeUnknown: true,
+                    date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true
+                ))
+                return .notSent
+            }
             // The person can still send a late page on purpose from its own screen.
             if isRetry, let deadline, now() >= deadline { return .notSent }
             return nil

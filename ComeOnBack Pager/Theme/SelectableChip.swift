@@ -14,6 +14,8 @@ import SwiftUI
 struct SelectableChip: View {
     let label: String
     var icon: String? = nil
+    /// A smaller second line.
+    var detail: String? = nil
     var selected: Bool
     var role: Color? = nil
     var minHeight: CGFloat = 50
@@ -21,7 +23,10 @@ struct SelectableChip: View {
     var body: some View {
         HStack(spacing: Spacing.xs) {
             if let icon { Image(systemName: icon) }
-            Text(label).fontWeight(.semibold)
+            VStack(spacing: 0) {
+                Text(label).fontWeight(.semibold)
+                if let detail { Text(detail).font(.caption) }
+            }
         }
         .shrinksToFit()
         .frame(maxWidth: .infinity)

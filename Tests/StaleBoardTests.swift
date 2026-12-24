@@ -59,8 +59,45 @@ final class StaleBoardTests: XCTestCase {
         await viewModel.refresh()
 
         let failure = try onlyFailure()
-        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
-        XCTAssertTrue(failure.explanation(viewModel.advice(for: failure)).contains("check AB"))
+        XCTAssertEqual(viewModel.advice(for: failure), .mayBeUndone)
+        let text = failure.explanation(.mayBeUndone)
+        XCTAssertTrue(text.hasSuffix(
+            "it may have been cancelled since. Ask AB. If it's still needed, page again."
+        ), text)
+    }
+
+    func testPagingAgainAfterTheBannerSaidToCheckTakesOnePress() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.write = .offline
+        await viewModel.perform(try pageAB(at: "ASAP"))
+        server.write = .ok
+        serverHas(available, version: 3)
+        await viewModel.refresh()
+
+        let sent = await viewModel.perform(try pageAB(at: "ASAP"))
+
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.writes.count, 2)
+        XCTAssertTrue(viewModel.failures.isEmpty)
+    }
+
+    func testPagingAgainAfterTheBannerStillNoticesANewPage() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.write = .offline
+        await viewModel.perform(try pageAB(at: "ASAP"))
+        server.write = .ok
+        serverHas(available, version: 3)
+        await viewModel.refresh()
+        let action = try pageAB(at: "ASAP")
+        serverHas(paged("10:20"), version: 4)
+
+        let sent = await viewModel.perform(action)
+
+        XCTAssertFalse(sent)
+        XCTAssertEqual(server.writes.count, 1)
+        XCTAssertEqual(try onlyFailure().change, "AB has since been paged for 10:20 LC2")
     }
 
     func testRetryTappedBeforeThePollDoesNotUndoACancel() async throws {
@@ -76,7 +113,7 @@ final class StaleBoardTests: XCTestCase {
 
         XCTAssertFalse(sent)
         XCTAssertEqual(server.writes.count, 1)
-        XCTAssertEqual(viewModel.advice(for: try onlyFailure()), .boardChanged)
+        XCTAssertEqual(viewModel.advice(for: try onlyFailure()), .mayBeUndone)
 
         let sentOnPurpose = await viewModel.perform(action)
         XCTAssertTrue(sentOnPurpose, "Once told, the person can still page from the form")
@@ -113,7 +150,7 @@ final class StaleBoardTests: XCTestCase {
 
         await viewModel.perform(try pageAB(at: "10:10"))
         let failure = try onlyFailure()
-        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+        XCTAssertEqual(viewModel.advice(for: failure), .mayBeUndone)
         await viewModel.retry(failure)
 
         XCTAssertEqual(server.writes.count, 1)
@@ -216,7 +253,7 @@ final class StaleBoardTests: XCTestCase {
         let failure = try onlyFailure()
         XCTAssertEqual(
             failure.explanation(viewModel.advice(for: failure)),
-            "Nothing was sent. AB has since been paged for 10:20 LC1: check AB before doing anything more."
+            "Nothing was sent. AB has since been paged for 10:20 LC1. Check before doing anything more."
         )
     }
 
@@ -272,6 +309,66 @@ final class StaleBoardTests: XCTestCase {
 
         XCTAssertTrue(server.writes.isEmpty)
         XCTAssertEqual(try onlyFailure().change, "AB has since been paged for 10:10 LC1")
+    }
+
+    func testSigningOutSeveralNoticesAPageForOneOfThem() async throws {
+        let cd = BoardJSON.controller("CD", "AVAILABLE")
+        for (meanwhile, change) in [
+            (paged("10:20", for: "LC1"), "AB has since been paged for 10:20 LC1"),
+            (BoardJSON.controller("AB", "ON_POSITION", on: "LC2", minute: 5), "AB has since moved on position LC2"),
+        ] {
+            try await setUp()
+            serverHas(available, cd, version: 1)
+            await viewModel.refresh()
+            let opened = viewModel.facility
+            serverHas(meanwhile, cd, version: 2)
+            await viewModel.refresh()
+            let attempt = UUID()
+            func signOut(opened: Facility?) -> ConsoleAction {
+                let roster = viewModel.signedIn
+                return .signOut(
+                    RosterSelection(["AB", "CD"], in: roster, visible: roster, opened: opened).controllers, attempt: attempt
+                )
+            }
+
+            let sent = await viewModel.perform(signOut(opened: opened))
+
+            XCTAssertFalse(sent)
+            XCTAssertTrue(server.writes.isEmpty, "Not even the one nobody touched")
+            let failure = try onlyFailure()
+            XCTAssertEqual(
+                failure.explanation(viewModel.advice(for: failure)),
+                "Nothing was sent. \(change). Check before doing anything more."
+            )
+
+            let sentOnPurpose = await viewModel.perform(signOut(opened: viewModel.facility))
+            XCTAssertTrue(sentOnPurpose)
+            XCTAssertEqual(server.writes.map(\.body), [["initials": ["AB", "CD"]]])
+        }
+    }
+
+    func testAnAcknowledgementDoesNotHoldAnythingBack() async throws {
+        let plan = BoardJSON.plan(7, "LC1", "10:30")
+        func serverHasAB(acknowledged: Bool, version: Int) {
+            let ab = BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", for: "LC2", acknowledged: acknowledged)
+            server.board = BoardJSON.board(controllers: [ab], plans: [plan], version: version)
+        }
+        serverHasAB(acknowledged: false, version: 1)
+        await viewModel.refresh()
+        let opened = PageTarget.controller(try ab())
+        let actions: [ConsoleAction] = [
+            try pageAB(at: "10:20"), .cancelPage(opened), .moveOnPosition(opened, position: "LC2"),
+            .assignPlan(viewModel.plannedPositions[0], to: opened), .signOut([try ab()], attempt: UUID()),
+        ]
+        serverHasAB(acknowledged: true, version: 2)
+        await viewModel.refresh()
+
+        for action in actions {
+            let sent = await viewModel.perform(action)
+            XCTAssertTrue(sent, action.summary)
+        }
+        XCTAssertEqual(server.writes.count, actions.count)
+        XCTAssertTrue(viewModel.failures.isEmpty)
     }
 
     func testANewPlanForATakenPositionStillAsksAboutOverwriting() async throws {

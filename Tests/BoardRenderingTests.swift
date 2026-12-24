@@ -82,7 +82,9 @@ final class BoardRenderingTests: XCTestCase {
         await viewModel.refresh()
         clock = localTime(10, 6)
         let signOut = SignOutScreen().environmentObject(viewModel)
-        try await assertReadable(signOut, "old-board", at: .large, contains: ["Board last updated 10:05"])
+        try await assertReadable(signOut, "old-board", at: .large, contains: [
+            "Board last updated 10:05", "Paged 10:10 LC2", "On position LC1",
+        ])
     }
 
     // MARK: - The board changing under a screen

@@ -28,6 +28,9 @@ struct SignOutScreen: View {
     @EnvironmentObject var pagingVM: PagingViewModel
     @State private var selectedInitials: Set<String> = []
     @State private var attempt = UUID()
+    /// The board when this opened, or when an attempt was last answered: signing out also drops
+    /// a page or a position that someone else may have given meanwhile.
+    @State private var openedOn: Facility?
     
     @State var selectedSignOutFilterOption: SignOutFilterOptions = .all
     @State var selectedSignOutSortOption: SignOutSortOptions = .time
@@ -66,7 +69,7 @@ struct SignOutScreen: View {
     }
 
     private var selection: RosterSelection {
-        RosterSelection(selectedInitials, in: pagingVM.signedIn, visible: controllers)
+        RosterSelection(selectedInitials, in: pagingVM.signedIn, visible: controllers, opened: openedOn)
     }
     private var signOutAction: ConsoleAction { .signOut(selection.controllers, attempt: attempt) }
 
@@ -102,6 +105,7 @@ struct SignOutScreen: View {
                     ForEach(controllers) { controller in
                         let signInTime = controller.signInTime?.relative() ?? ""
                         SelectableChip(label: "\(controller.initials) — \(signInTime)",
+                                       detail: controller.signOutLoses,
                                        selected: selectedInitials.contains(controller.initials))
                             .onTapGesture { selectedInitials.formSymmetricDifference([controller.initials]) }
                     } // forEach
@@ -118,6 +122,7 @@ struct SignOutScreen: View {
                     .disabled(pagingVM.isRunning(signOutAction) || selection.controllers.isEmpty)
             } //HStack
         } // VStack
+        .onAppear { openedOn = openedOn ?? pagingVM.facility }
         .actionBanners(ownActions: [signOutAction]) { dismiss() }
     } // Body
     
@@ -127,7 +132,21 @@ struct SignOutScreen: View {
     
     func signOutControllers() {
         Task {
-            if await pagingVM.perform(signOutAction) { dismiss() }
+            if await pagingVM.perform(signOutAction) { dismiss() } else { openedOn = pagingVM.facility }
+        }
+    }
+}
+
+private extension Controller {
+    /// The page or position that ends with the sign-out: "Paged 10:20 LC2".
+    var signOutLoses: String? {
+        switch status {
+        case .PAGED_BACK:
+            return ["Paged", beBack?.stringValue, beBack?.forPosition].compactMap { $0 }.joined(separator: " ")
+        case .ON_POSITION:
+            return ["On position", position].compactMap { $0 }.joined(separator: " ")
+        default:
+            return nil
         }
     }
 }

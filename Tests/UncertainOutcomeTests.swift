@@ -90,7 +90,7 @@ final class UncertainOutcomeTests: XCTestCase {
         XCTAssertEqual(server.writes.count, 1, "The second page would replace 10:30 and alert again")
         let failure = try XCTUnwrap(viewModel.failures.first)
         XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
-        XCTAssertTrue(failure.explanation(.boardChanged).contains("check AB"))
+        XCTAssertTrue(failure.explanation(.boardChanged).contains("AB has since been paged for 10:30"))
     }
 
     func testRetryIsNotOfferedOnceAPollShowsAChange() async throws {

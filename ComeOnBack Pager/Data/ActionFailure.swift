@@ -39,6 +39,9 @@ enum FailureAdvice: Equatable {
     case retry
     case timePassed(String)
     case boardChanged
+    /// The board has moved on since the reply was lost, perhaps for someone else, so it cannot
+    /// tell whether this went through.
+    case mayBeUndone
     /// The outcome is only shown on the screen that sends it.
     case useMessages
 }
