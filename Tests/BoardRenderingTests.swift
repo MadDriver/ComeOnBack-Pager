@@ -25,6 +25,7 @@ final class BoardRenderingTests: XCTestCase {
     ]
 
     override func setUp() async throws {
+        NSLog("LAB zone \(TimeZone.current.identifier) local \(BasicTime(fromDate: Date())?.stringValue ?? "")")
         server = StubServer()
         server.board = BoardJSON.board(
             controllers: [
@@ -230,17 +231,38 @@ final class BoardRenderingTests: XCTestCase {
     /// that never does fails the test: something on it is still moving or loading.
     private func settledPicture() async throws -> UIImage {
         let deadline = Date().addingTimeInterval(10)
+        let t0 = Date(); var note = ""
         var picture = draw(), unchanged = 0
+        note += "first draw \(Int(Date().timeIntervalSince(t0) * 1000)) ms;"
         while unchanged < 2 {
             guard Date() < deadline else {
                 XCTFail("The screen was still changing after ten seconds")
                 break
             }
             try await Task.sleep(nanoseconds: 100_000_000)
+            let t1 = Date()
             let next = draw()
-            unchanged = pixels(of: next) == pixels(of: picture) ? unchanged + 1 : 0
+            let t2 = Date()
+            let a = pixels(of: next), b = pixels(of: picture)
+            unchanged = a == b ? unchanged + 1 : 0
+            let t3 = Date()
+            if a != b {
+                var differing = 0, worst = 0, i = 0
+                a.withUnsafeBytes { a in
+                    b.withUnsafeBytes { b in
+                        while i < a.count {
+                            let by = abs(Int(a[i]) - Int(b[i]))
+                            if by > 0 { differing += 1; if by > worst { worst = by } }
+                            i += 53
+                        }
+                    }
+                }
+                note += " [\(differing) of \(a.count / 53) differ, by \(worst)]"
+            }
+            note += " draw \(Int(t2.timeIntervalSince(t1) * 1000)) compare \(Int(t3.timeIntervalSince(t2) * 1000));"
             picture = next
         }
+        NSLog("LAB settled after \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(note)")
         return picture
     }
 
@@ -265,6 +287,7 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     private func recognizedText(in image: UIImage) throws -> String {
+        let t0 = Date(); defer { NSLog("LAB read in \(Int(Date().timeIntervalSince(t0) * 1000)) ms") }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
