@@ -26,6 +26,11 @@ jobs:
   test:
     runs-on: macos-15
     steps:
+      # The simulator's first start keeps all three processors busy until the tests begin, and
+      # indexing the new files took an eighth of them.
+      - name: Turn off Spotlight
+        run: sudo mdutil -a -i off
+
       - uses: actions/checkout@v4
 
       # Pin to a released Xcode 16.x. The runner default can drift; this keeps the
