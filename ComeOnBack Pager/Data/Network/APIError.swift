@@ -39,6 +39,29 @@ enum APIError: Error, Equatable {
     case decoding
 }
 
+extension APIError {
+    /// Why a write failed, in words for the person at the console.
+    var userMessage: String {
+        switch self {
+        case .transport:
+            // The request may have reached the server before the connection dropped.
+            return "No answer from the server, so it may not have gone through. Check the board, then try again."
+        case .transient(let message):
+            return message
+        case .notFound(let message), .conflict(_, let message):
+            return message ?? "The board has changed. Check it, then try again."
+        case .server(let status, _, let message):
+            return message ?? "The server reported an error (\(status)). Try again."
+        case .decoding:
+            return "The server's reply could not be read. Check the board, then try again."
+        case .unauthorized, .forbidden:
+            return "This workstation is no longer enrolled."
+        case .upgradeRequired:
+            return "This app needs an update."
+        }
+    }
+}
+
 /// The `{"error": {code, message}}` envelope. Decoded best-effort — a non-envelope /
 /// unparseable error body maps to a status-only error, never a throw.
 struct APIErrorEnvelope: Decodable, Equatable {

@@ -1,12 +1,12 @@
 import SwiftUI
-import OSLog
 
 struct OnPositionCellView: View {
     @EnvironmentObject var pagingVM: PagingViewModel
-    @State var performingTapGesture: Bool = false
-    
+
     var controller: Controller
-    
+
+    private var moveAction: ConsoleAction { .moveOffPosition(.controller(controller)) }
+
     var body: some View {
         HStack(spacing: Spacing.md) {
             ControllerLabel(initials: controller.initials, name: controller.name)
@@ -24,7 +24,7 @@ struct OnPositionCellView: View {
             .lineLimit(1)
 
             Group {
-                if performingTapGesture {
+                if pagingVM.isRunning(moveAction) {
                     ProgressView()
                         .progressViewStyle(CircularProgressViewStyle(tint: Color.accentColor))
                 } else {
@@ -38,18 +38,7 @@ struct OnPositionCellView: View {
         .frame(height: BoardColumns.rowHeight)
         .contentShape(Rectangle()) // the whole row is the move-off target
         .onTapGesture {
-            if (performingTapGesture) { return }
-            performingTapGesture = true
-            
-            Task {
-                do {
-                    try await pagingVM.moveControllerToOnBreak(controller)
-                    await MainActor.run { performingTapGesture = false }
-                } catch {
-                    await MainActor.run { performingTapGesture = false }
-                    Logger(subsystem: Logger.subsystem, category: "OnPositionCellView").error("With controller \(controller): \(error)")
-                }
-            }
+            Task { await pagingVM.perform(moveAction) }
         }
     }
 }

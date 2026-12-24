@@ -58,11 +58,9 @@ struct PagingView: View {
     @State var selectedBeBackMinutes: String?
     @State var timePicker: TimeASAPPicker = .normal
 
-    @State var pageButtonPresssed: Bool = false
     /// Set after a direct page whose position matches an unassigned plan (§9.2); drives
     /// the reconciliation prompt instead of an immediate dismiss.
     @State private var adoptPlan: PlannedPosition?
-    @State private var teamActionInFlight = false
 
     var target: PageTarget
 
@@ -78,15 +76,19 @@ struct PagingView: View {
     /// Teams always "page" (both members are rostered/registered-agnostic); a lone
     /// unregistered controller is "assigned" and alerted by phone.
     private var registered: Bool { isTeam ? true : lead.registered }
-    private var label: String {
-        switch target {
-        case .controller(let controller): return controller.initials
-        case .team(let unit): return unit.label
-        }
+    private var label: String { target.label }
+
+    // Page and cancel share an id, as do move on and move off, so one of each covers both.
+    private var pageInFlight: Bool { pagingVM.isRunning(.cancelPage(target)) }
+    private var teamActions: [ConsoleAction] {
+        guard case .team(let unit) = target else { return [] }
+        return [.moveOffPosition(target), .splitTeam(unit)]
     }
+    private var teamActionInFlight: Bool { teamActions.contains(where: pagingVM.isRunning) }
+    private var ownActions: [ConsoleAction] { [.cancelPage(target)] + teamActions }
 
     var isSubmittable: Bool {
-        !pageButtonPresssed &&
+        !pageInFlight &&
         beBackTimeString != nil
     }
     var beBackText: String {
@@ -111,6 +113,7 @@ struct PagingView: View {
         }
         .frame(maxHeight: .infinity)
         .padding()
+        .failureBanners(ownActions: ownActions)
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -204,6 +207,7 @@ struct PagingView: View {
                     Label("Cancel page", systemImage: "trash")
                 }
                 .buttonStyle(.bordered)
+                .disabled(pageInFlight)
                 .padding()
             }
         }
@@ -211,9 +215,12 @@ struct PagingView: View {
 
     private var pageButton: some View {
         Button(action: pageBack) {
-            Text(registered ? "Page" : "Assign")
-                .font(.title3.bold())
-                .frame(maxWidth: .infinity, minHeight: 56)
+            HStack {
+                if pageInFlight { ProgressView() }
+                Text(registered ? "Page" : "Assign")
+            }
+            .font(.title3.bold())
+            .frame(maxWidth: .infinity, minHeight: 56)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
@@ -226,7 +233,7 @@ struct PagingView: View {
     private var teamSecondaryActions: some View {
         HStack(spacing: Spacing.xl) {
             Button {
-                runTeamAction { unit in try await pagingVM.moveTeamOnPosition(unit, position: beBackPosition) }
+                performThenClose(.moveOnPosition(target, position: beBackPosition))
             } label: {
                 Label("Move on position", systemImage: "arrowshape.left")
             }
@@ -235,7 +242,7 @@ struct PagingView: View {
             .disabled(teamActionInFlight)
 
             Button(role: .destructive) {
-                runTeamAction { unit in try await pagingVM.splitTeam(unit) }
+                split()
             } label: {
                 Label("Split team", systemImage: "person.2.slash")
             }
@@ -255,7 +262,7 @@ struct PagingView: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
             Button {
-                runTeamAction { unit in try await pagingVM.moveTeamOffPosition(unit) }
+                performThenClose(.moveOffPosition(target))
             } label: {
                 Text("Move off position")
                     .font(.title3.bold())
@@ -265,7 +272,7 @@ struct PagingView: View {
             .controlSize(.large)
             .disabled(teamActionInFlight)
             Button(role: .destructive) {
-                runTeamAction { unit in try await pagingVM.splitTeam(unit) }
+                split()
             } label: {
                 Label("Split team", systemImage: "person.2.slash")
             }
@@ -370,19 +377,7 @@ extension PagingView {
     }
 
     func cancelPage() {
-        Task {
-            do {
-                switch target {
-                case .controller(let controller):
-                    try await pagingVM.removeBeBack(forController: controller)
-                case .team(let unit):
-                    try await pagingVM.cancelTeamPage(unit)
-                }
-            } catch {
-                logger.error("cancelPage \(label): \(error)")
-            }
-            await MainActor.run { dismiss() }
-        }
+        performThenClose(.cancelPage(target))
     }
 
     func pageBack() {
@@ -391,62 +386,39 @@ extension PagingView {
             return
         }
 
-        pageButtonPresssed = true
+        let beBack = BeBack(timeString: beBackTime, forPosition: beBackPosition)
         Task {
-            do {
-                let beBack = BeBack(timeString: beBackTime, forPosition: beBackPosition)
-                switch target {
-                case .controller(let controller):
-                    try await pagingVM.submitBeBack(beBack, forController: controller)
-                case .team(let unit):
-                    try await pagingVM.pageTeam(unit, beBack: beBack)
-                }
-                // §9.2: a direct page for a position that has an unassigned plan →
-                // prompt to reconcile; otherwise close.
-                await MainActor.run {
-                    if let plan = pagingVM.matchingUnassignedPlan(forPosition: beBackPosition) {
-                        adoptPlan = plan
-                    } else {
-                        dismiss()
-                    }
-                }
-            } catch {
-                logger.error("pageBack \(label): \(error)")
+            guard await pagingVM.perform(.page(target, beBack)) else { return }
+            // §9.2: a direct page for a position that has an unassigned plan →
+            // prompt to reconcile; otherwise close.
+            if let plan = pagingVM.matchingUnassignedPlan(forPosition: beBack.forPosition) {
+                adoptPlan = plan
+            } else {
+                dismiss()
             }
-            await MainActor.run { pageButtonPresssed = false }
         }
     }
 
     /// Resolve the §9.2 prompt: adopt the direct page into the plan, or delete the plan.
+    /// The prompt closes this screen, so a failure here shows on the board.
     private func reconcile(adopt: Bool) {
         guard let plan = adoptPlan else { return }
-        Task {
-            do {
-                if adopt, case .controller(let controller) = target {
-                    try await pagingVM.assignPlanned(
-                        plan, controllerInitials: controller.initials, adoptExistingBeBack: true
-                    )
-                } else {
-                    try await pagingVM.cancelPlanned(plan)
-                }
-            } catch {
-                logger.error("reconcile plan \(plan.position): \(error)")
-            }
-            await MainActor.run { adoptPlan = nil; dismiss() }
+        if adopt, case .controller(let controller) = target {
+            performThenClose(.adoptPlan(plan, by: controller))
+        } else {
+            performThenClose(.cancelPlan(plan))
         }
     }
 
-    /// Run a team write with an in-flight guard, then close the modal.
-    private func runTeamAction(_ action: @escaping (TeamUnit) async throws -> Void) {
-        guard case .team(let unit) = target, !teamActionInFlight else { return }
-        teamActionInFlight = true
+    private func split() {
+        guard case .team(let unit) = target else { return }
+        performThenClose(.splitTeam(unit))
+    }
+
+    /// Run a write and close the screen only if it went through.
+    private func performThenClose(_ action: ConsoleAction) {
         Task {
-            do {
-                try await action(unit)
-            } catch {
-                logger.error("team action \(label): \(error)")
-            }
-            await MainActor.run { teamActionInFlight = false; dismiss() }
+            if await pagingVM.perform(action) { dismiss() }
         }
     }
 }

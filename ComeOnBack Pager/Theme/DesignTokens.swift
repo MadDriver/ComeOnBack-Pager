@@ -34,6 +34,8 @@ extension Color {
     /// Pending / plan / unassigned / not-yet-acknowledged.
     static let pendingOrange = Color.orange
     // Destructive / error is `Color.red`, used directly and only for genuine danger.
+    /// Background of a failed-write banner (same tint strength as a `SelectableChip` role).
+    static let failureFill = Color.red.opacity(0.18)
     /// Text/icons that sit on the accent fill. White in light mode (on #0E7490),
     /// dark ink in dark mode (bright accents in dark mode take dark text) — keeps
     /// selected chips legible in both schemes. System `.borderedProminent` buttons

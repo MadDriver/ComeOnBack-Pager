@@ -18,8 +18,12 @@ final class PagingViewModel: ObservableObject {
     private let logger = Logger(subsystem: Logger.subsystem, category: "PagingViewModel")
 
     @Published var facility: Facility? = nil
-    /// Non-nil after a transient poll/write failure; surfaced as a board alert.
+    /// Non-nil after a transient poll failure; surfaced as a board alert.
     @Published var errorMessage: String? = nil
+    /// Writes that did not go through, newest first; shown by `FailureBanners`.
+    @Published private(set) var failures: [ActionFailure] = []
+    /// Ids of the writes awaiting an answer.
+    @Published private var running: Set<String> = []
 
     private let api: APIClient
     /// Last strong validator; sent as `If-None-Match` so an unchanged tick is a cheap 304.
@@ -230,23 +234,92 @@ final class PagingViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Performing writes
+
+    /// Run a write from the UI. Returns true only when the server accepted it; a failure
+    /// is recorded in `failures`, so no caller can drop one silently. A second call for
+    /// an action already in flight is ignored.
+    @discardableResult
+    func perform(_ action: ConsoleAction) async -> Bool {
+        guard running.insert(action.id).inserted else { return false }
+        defer { running.remove(action.id) }
+        do {
+            try await send(action)
+            failures.removeAll { $0.id == action.id }
+            return true
+        } catch {
+            logger.error("\(action.failureTitle): \(error)")
+            let detail = (error as? APIError)?.userMessage ?? "Something went wrong. Try again."
+            failures.removeAll { $0.id == action.id }
+            failures.insert(ActionFailure(action: action, detail: detail, date: Date()), at: 0)
+            return false
+        }
+    }
+
+    func isRunning(_ action: ConsoleAction) -> Bool {
+        running.contains(action.id)
+    }
+
+    func dismiss(_ failure: ActionFailure) {
+        failures.removeAll { $0.id == failure.id }
+    }
+
+    private func send(_ action: ConsoleAction) async throws {
+        switch action {
+        case .page(.controller(let controller), let beBack):
+            try await submitBeBack(beBack, forController: controller)
+        case .page(.team(let unit), let beBack):
+            try await pageTeam(unit, beBack: beBack)
+        case .cancelPage(.controller(let controller)):
+            try await removeBeBack(forController: controller)
+        case .cancelPage(.team(let unit)):
+            try await cancelTeamPage(unit)
+        case .acknowledge(let controller):
+            try await ackBeBack(forController: controller)
+        case .moveOnPosition(.controller(let controller), let position):
+            try await moveControllerToOnPosition(controller, position: position)
+        case .moveOnPosition(.team(let unit), let position):
+            try await moveTeamOnPosition(unit, position: position)
+        case .moveOffPosition(.controller(let controller)):
+            try await moveControllerToOnBreak(controller)
+        case .moveOffPosition(.team(let unit)):
+            try await moveTeamOffPosition(unit)
+        case .signIn(let controllers, _):
+            try await signIn(controllers: controllers)
+        case .signOut(let controllers, _):
+            try await signOut(controllers: controllers)
+        case .pairTeam(let ojti, let trainee):
+            try await createTeam(ojti: ojti, trainee: trainee)
+        case .splitTeam(let unit):
+            try await splitTeam(unit)
+        case .assignPlan(let plan, .controller(let controller)):
+            try await assignPlanned(plan, controllerInitials: controller.initials)
+        case .assignPlan(let plan, .team(let unit)):
+            try await assignPlanned(plan, teamId: unit.id)
+        case .adoptPlan(let plan, let controller):
+            try await assignPlanned(plan, controllerInitials: controller.initials, adoptExistingBeBack: true)
+        case .cancelPlan(let plan):
+            try await cancelPlanned(plan)
+        }
+    }
+
     // MARK: - Lookups + writes (each write refetches so the board reflects server truth)
 
     func getController(withInitials initials: String) -> Controller? {
         allControllers.first { $0.initials == initials }
     }
 
-    func signIn(controllers: [Controller]) async throws {
+    private func signIn(controllers: [Controller]) async throws {
         try await api.signIn(initials: controllers.map { $0.initials })
         await refresh()
     }
 
-    func signOut(controllers: [Controller]) async throws {
+    private func signOut(controllers: [Controller]) async throws {
         try await api.signOut(initials: controllers.map { $0.initials })
         await refresh()
     }
 
-    func submitBeBack(_ beBack: BeBack, forController controller: Controller) async throws {
+    private func submitBeBack(_ beBack: BeBack, forController controller: Controller) async throws {
         try await api.submitBeBack(
             initials: controller.initials,
             time: beBack.stringValue,
@@ -255,54 +328,54 @@ final class PagingViewModel: ObservableObject {
         await refresh()
     }
 
-    func moveControllerToOnPosition(_ controller: Controller) async throws {
-        try await api.moveOnPosition(initials: controller.initials, position: nil)
+    private func moveControllerToOnPosition(_ controller: Controller, position: String?) async throws {
+        try await api.moveOnPosition(initials: controller.initials, position: position)
         await refresh()
     }
 
-    func moveControllerToOnBreak(_ controller: Controller) async throws {
+    private func moveControllerToOnBreak(_ controller: Controller) async throws {
         try await api.moveOffPosition(initials: controller.initials)
         await refresh()
     }
 
-    func removeBeBack(forController controller: Controller) async throws {
+    private func removeBeBack(forController controller: Controller) async throws {
         try await api.removeBeBack(initials: controller.initials)
         await refresh()
     }
 
-    func ackBeBack(forController controller: Controller) async throws {
+    private func ackBeBack(forController controller: Controller) async throws {
         try await api.ackBeBack(initials: controller.initials)
         await refresh()
     }
 
     // MARK: - Team writes (R2)
 
-    func createTeam(ojti: Controller, trainee: Controller) async throws {
+    private func createTeam(ojti: Controller, trainee: Controller) async throws {
         try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
         await refresh()
     }
 
-    func splitTeam(_ unit: TeamUnit) async throws {
+    private func splitTeam(_ unit: TeamUnit) async throws {
         try await api.splitTeam(id: unit.team.id)
         await refresh()
     }
 
-    func pageTeam(_ unit: TeamUnit, beBack: BeBack) async throws {
+    private func pageTeam(_ unit: TeamUnit, beBack: BeBack) async throws {
         try await api.pageTeam(id: unit.team.id, time: beBack.stringValue, forPosition: beBack.forPosition)
         await refresh()
     }
 
-    func cancelTeamPage(_ unit: TeamUnit) async throws {
+    private func cancelTeamPage(_ unit: TeamUnit) async throws {
         try await api.cancelTeamPage(id: unit.team.id)
         await refresh()
     }
 
-    func moveTeamOnPosition(_ unit: TeamUnit, position: String?) async throws {
+    private func moveTeamOnPosition(_ unit: TeamUnit, position: String?) async throws {
         try await api.moveTeamOnPosition(id: unit.team.id, position: position)
         await refresh()
     }
 
-    func moveTeamOffPosition(_ unit: TeamUnit) async throws {
+    private func moveTeamOffPosition(_ unit: TeamUnit) async throws {
         try await api.moveTeamOffPosition(id: unit.team.id)
         await refresh()
     }
@@ -316,7 +389,7 @@ final class PagingViewModel: ObservableObject {
         await refresh()
     }
 
-    func assignPlanned(
+    private func assignPlanned(
         _ plan: PlannedPosition, controllerInitials: String? = nil, teamId: Int? = nil,
         adoptExistingBeBack: Bool = false
     ) async throws {
@@ -327,7 +400,7 @@ final class PagingViewModel: ObservableObject {
         await refresh()
     }
 
-    func cancelPlanned(_ plan: PlannedPosition) async throws {
+    private func cancelPlanned(_ plan: PlannedPosition) async throws {
         try await api.cancelPlanned(id: plan.id)
         await refresh()
     }

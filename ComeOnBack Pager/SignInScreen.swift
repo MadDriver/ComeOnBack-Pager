@@ -1,11 +1,12 @@
 import SwiftUI
-import OSLog
 
 struct SignInScreen: View {
-    private let logger = Logger(subsystem: Logger.subsystem, category: "SignInScreen")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
-    @State var controllersToSignIn: [Controller] = []
+    // Initials, not `Controller`s: a poll replaces those, and a changed one would no
+    // longer match its selection.
+    @State private var selectedInitials: Set<String> = []
+    @State private var attempt = UUID()
     @State private var searchInitials = ""
     @State private var filteredArea: Area? = nil
     let columns = [
@@ -34,6 +35,12 @@ struct SignInScreen: View {
             .sorted(by: { $0.initials < $1.initials })
     }
     
+    /// Only what is on screen gets signed in; a selection hidden by the area or search
+    /// filter is left out.
+    private var signInAction: ConsoleAction {
+        .signIn(controllers.filter { selectedInitials.contains($0.initials) }, attempt: attempt)
+    }
+
     var body: some View {
         NavigationStack {  // I believe to make it "searchable" it needs to be in a nav stack.  More research needed
             VStack {
@@ -55,18 +62,8 @@ struct SignInScreen: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: Spacing.lg) {
                         ForEach(controllers) { controller in
-                            SelectableChip(label: controller.initials, selected: isControllerInSignInArray(controller: controller))
-                                .onTapGesture {
-                                    if isControllerInSignInArray(controller: controller) {
-                                        if let index = controllersToSignIn.firstIndex(of: controller) {
-                                            controllersToSignIn.remove(at: index)
-                                            logger.info("Signing in (\(controllersToSignIn) ")
-                                        }
-                                    } else {
-                                        controllersToSignIn.append(controller)
-                                        logger.info("Signing in (\(controllersToSignIn) ")
-                                    }
-                                }
+                            SelectableChip(label: controller.initials, selected: selectedInitials.contains(controller.initials))
+                                .onTapGesture { selectedInitials.formSymmetricDifference([controller.initials]) }
 
                         }
                     }  // LazyVGrid
@@ -79,9 +76,12 @@ struct SignInScreen: View {
                     Button("Sign in", action: signInControllers)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .disabled(pagingVM.isRunning(signInAction)
+                                  || controllers.allSatisfy { !selectedInitials.contains($0.initials) })
                 }
             } // V Stack
             .padding(.top)
+            .failureBanners(ownActions: [signInAction])
         } // Nav Stack
         .searchable(text: $searchInitials)
         .task {
@@ -91,28 +91,12 @@ struct SignInScreen: View {
     
     func signInControllers() {
         Task {
-            do {
-                // Remove any controllers that are in controllersToSignIn
-                // but are not visible due to another filter
-                controllersToSignIn = controllersToSignIn.filter { controller in
-                    controllers.contains { $0 == controller }
-                }
-                
-                try await pagingVM.signIn(controllers: controllersToSignIn)
-            } catch {
-                logger.error("\(error)")
-            }
+            if await pagingVM.perform(signInAction) { dismiss() }
         }
-        
-        dismiss()
     }
     
     func dismissSignInSheet() {
         dismiss()
-    }
-    
-    func isControllerInSignInArray(controller: Controller) -> Bool {
-        controllersToSignIn.contains(controller)
     }
     
 }
