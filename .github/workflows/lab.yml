@@ -11,72 +11,37 @@ jobs:
   measure:
     runs-on: macos-15
     timeout-minutes: 30
-    outputs:
-      udid: ${{ steps.m.outputs.udid }}
     steps:
       - uses: actions/checkout@v4
       - run: |
           curl -fsSL -o x.zip "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
           unzip -q x.zip -d "$RUNNER_TEMP" && "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
           sudo xcode-select -s /Applications/Xcode_16.4.app
-      - id: m
-        name: measure
-        run: |
-          source .github/lab.sh
-          U=$(ipad); echo "udid=$U" >> "$GITHUB_OUTPUT"
-          sec "build" x -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build-for-testing
-          sample & SP=$!
-          suite "A fresh device, as CI does" "$U" A
-          kill $SP; hogs
-          sec "bootstatus" xcrun simctl bootstatus "$U" -b
-          H=$((10#$(date -u +%H)))
-          for t in 10 11 22 0; do
-            o=$(( t - H )); [ $o -lt -12 ] && o=$(( o + 24 )); [ $o -gt 14 ] && o=$(( o - 24 ))
-            [ $o -ge 0 ] && z="Etc/GMT-$o" || z="Etc/GMT+$(( -o ))"
-            echo "RESULT zone $z local $(TZ=$z date +%H:%M)"
-            TEST_RUNNER_TZ=$z suite "zone $z" "$U" "tz$t" -only-testing:ComeOnBackPagerTests/BoardRenderingTests
-          done
-          TEST_RUNNER_TZ=Asia/Kathmandu suite "zone Kathmandu" "$U" tzk -only-testing:ComeOnBackPagerTests/BoardRenderingTests
-          sec "uninstall" xcrun simctl uninstall "$U" co.amalgamated.ComeOnBackPager
-          sec "shutdown" xcrun simctl shutdown "$U"
-          du -sh ~/Library/Developer/CoreSimulator/Devices/$U | sed 's/^/RESULT size /'
-      - name: save the started simulator
-        uses: actions/cache/save@v4
-        with:
-          path: ~/Library/Developer/CoreSimulator/Devices/${{ steps.m.outputs.udid }}
-          key: lab-simulator-${{ github.run_id }}
-      - name: fewer background services
+      - name: measure
         run: |
           source .github/lab.sh
           T="iPad Pro 11-inch (M4)"; RT=com.apple.CoreSimulator.SimRuntime.iOS-18-5
-          D=$(xcrun simctl create less "$T" $RT)
-          date +%T; sec "boot with fewer services" xcrun simctl boot "$D" $(sed 's/^/--disabledJob=com.apple./' .github/lab-services.txt)
-          suite "B fewer services" "$D" B; hogs; xcrun simctl shutdown "$D"
-          D=$(xcrun simctl create same "$T" $RT)
-          suite "C fresh device again" "$D" C; hogs
-      - if: always()
-        run: for r in A B C tz10 tz22; do xcrun xcresulttool export attachments --path $r.xcresult --output-path pictures/$r || true; done
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: pictures, path: pictures, if-no-files-found: ignore, retention-days: 3 }
-  restored:
-    needs: measure
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          curl -fsSL -o x.zip "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-          unzip -q x.zip -d "$RUNNER_TEMP" && "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
-          sudo xcode-select -s /Applications/Xcode_16.4.app
-      - name: restore the started simulator
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/Library/Developer/CoreSimulator/Devices/${{ needs.measure.outputs.udid }}
-          key: lab-simulator-${{ github.run_id }}
-      - name: build
-        run: |
-          source .github/lab.sh
-          U=$(ipad); [ "$U" = "${{ needs.measure.outputs.udid }}" ] && echo "RESULT same udid"
+          sec "list" xcrun simctl list devices
           sec "build" x -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build-for-testing
-          suite "R restored device" "$U" R; hogs
+          APP=$(find dd -name "ComeOnBack Pager.app" -path "*Products*" | head -1)
+          sample > samples.txt 2>/dev/null &
+          SCHEME="ComeOnBack Pager.xcodeproj/xcshareddata/xcschemes/ComeOnBackPager.xcscheme"
+
+          D=$(ipad); suite "1 as CI does" "$D" one; timeline "$D" one
+
+          D=$(xcrun simctl create two "$T" $RT); echo "RESULT start $(date +%T) 2 by steps"
+          sec "2 boot" xcrun simctl bootstatus "$D" -b
+          sec "2 install" xcrun simctl install "$D" "$APP"
+          sec "2 launch" xcrun simctl launch "$D" co.amalgamated.ComeOnBackPager
+          sec "2 launch again" xcrun simctl launch --terminate-running-process "$D" co.amalgamated.ComeOnBackPager
+          suite "2 test" "$D" two; timeline "$D" two; xcrun simctl shutdown "$D"
+
+          cp "$SCHEME" scheme.bak; grep -nE "selected(Debugger|Launcher)" "$SCHEME"
+          sed -i '' -e 's/selectedDebuggerIdentifier = "[^"]*"/selectedDebuggerIdentifier = ""/' -e 's/selectedLauncherIdentifier = "[^"]*"/selectedLauncherIdentifier = "Xcode.IDEFoundation.Launcher.PosixSpawn"/' "$SCHEME"
+          D=$(xcrun simctl create three "$T" $RT); suite "3 no debugger" "$D" three; timeline "$D" three; xcrun simctl shutdown "$D"
+          cp scheme.bak "$SCHEME"
+
+          sudo mdutil -a -i off || true
+          D=$(xcrun simctl create four "$T" $RT); suite "4 as CI does, no Spotlight" "$D" four
+      - if: always()
+        run: cat samples.txt
