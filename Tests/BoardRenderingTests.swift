@@ -102,7 +102,8 @@ final class BoardRenderingTests: XCTestCase {
         XCTAssertTrue(server.writes.isEmpty)
         // The heading is what was entered, not what the board has now.
         try await assertShown(
-            "form-board-changed", contains: ["AB has since been paged for 10:20 LC1", "Page AB at 10:10 for LC2"]
+            "form-board-changed", contains: ["AB has since been paged for 10:20 LC1", "Page AB at 10:10 for LC2"],
+            hasDial: true
         )
     }
 
@@ -141,7 +142,9 @@ final class BoardRenderingTests: XCTestCase {
         try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
-    private func assertShown(_ name: String, contains expected: [String], line: UInt = #line) async throws {
+    private func assertShown(
+        _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
+    ) async throws {
         try await Task.sleep(nanoseconds: 300_000_000)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
@@ -159,8 +162,8 @@ final class BoardRenderingTests: XCTestCase {
         for string in expected {
             XCTAssertTrue(text.contains(string), "\(name): no \(string) in: \(text)", line: line)
         }
-        // Attached to a word or time: the menu button is itself three dots, and the clock's
-        // ticks can read as "l.l...".
-        XCTAssertNil(text.range(of: #"[\w:]{2}(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
+        guard !hasDial else { return } // its ticks read as dots
+        // Attached to a word: the menu button is itself three dots.
+        XCTAssertNil(text.range(of: #"\w(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
     }
 }
