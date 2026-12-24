@@ -461,7 +461,12 @@ final class PagingViewModel: ObservableObject {
         case .cancelPage(.team(let unit)):
             try await api.cancelTeamPage(id: unit.id)
         case .acknowledge(let controller):
-            try await api.ackBeBack(initials: controller.initials)
+            guard let shown = controller.beBack else {
+                throw APIError.notFound(message: "There was no page to acknowledge.")
+            }
+            try await api.ackBeBack(
+                initials: controller.initials, time: shown.stringValue, forPosition: shown.forPosition
+            )
         case .moveOnPosition(.controller(let controller), let position):
             try await api.moveOnPosition(initials: controller.initials, position: position)
         case .moveOnPosition(.team(let unit), let position):
