@@ -1,11 +1,10 @@
 import SwiftUI
-import OSLog
 
 struct SignInScreen: View {
-    private let logger = Logger(subsystem: Logger.subsystem, category: "SignInScreen")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
-    @State var controllersToSignIn: [Controller] = []
+    @State private var selectedInitials: Set<String> = []
+    @State private var attempt = UUID()
     @State private var searchInitials = ""
     @State private var filteredArea: Area? = nil
     let columns = [
@@ -34,6 +33,11 @@ struct SignInScreen: View {
             .sorted(by: { $0.initials < $1.initials })
     }
     
+    private var selection: RosterSelection {
+        RosterSelection(selectedInitials, in: pagingVM.notSignedIn, visible: controllers)
+    }
+    private var signInAction: ConsoleAction { .signIn(selection.controllers, attempt: attempt) }
+
     var body: some View {
         NavigationStack {  // I believe to make it "searchable" it needs to be in a nav stack.  More research needed
             VStack {
@@ -55,18 +59,8 @@ struct SignInScreen: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: Spacing.lg) {
                         ForEach(controllers) { controller in
-                            SelectableChip(label: controller.initials, selected: isControllerInSignInArray(controller: controller))
-                                .onTapGesture {
-                                    if isControllerInSignInArray(controller: controller) {
-                                        if let index = controllersToSignIn.firstIndex(of: controller) {
-                                            controllersToSignIn.remove(at: index)
-                                            logger.info("Signing in (\(controllersToSignIn) ")
-                                        }
-                                    } else {
-                                        controllersToSignIn.append(controller)
-                                        logger.info("Signing in (\(controllersToSignIn) ")
-                                    }
-                                }
+                            SelectableChip(label: controller.initials, selected: selectedInitials.contains(controller.initials))
+                                .onTapGesture { selectedInitials.formSymmetricDifference([controller.initials]) }
 
                         }
                     }  // LazyVGrid
@@ -76,12 +70,14 @@ struct SignInScreen: View {
                     Button("Cancel", role: .cancel, action: dismissSignInSheet)
                         .buttonStyle(.bordered)
                         .controlSize(.large)
-                    Button("Sign in", action: signInControllers)
+                    Button(selection.buttonTitle("Sign in"), action: signInControllers)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .disabled(pagingVM.isRunning(signInAction) || selection.controllers.isEmpty)
                 }
             } // V Stack
             .padding(.top)
+            .actionBanners(ownActions: [signInAction]) { dismiss() }
         } // Nav Stack
         .searchable(text: $searchInitials)
         .task {
@@ -91,28 +87,12 @@ struct SignInScreen: View {
     
     func signInControllers() {
         Task {
-            do {
-                // Remove any controllers that are in controllersToSignIn
-                // but are not visible due to another filter
-                controllersToSignIn = controllersToSignIn.filter { controller in
-                    controllers.contains { $0 == controller }
-                }
-                
-                try await pagingVM.signIn(controllers: controllersToSignIn)
-            } catch {
-                logger.error("\(error)")
-            }
+            if await pagingVM.perform(signInAction) { dismiss() }
         }
-        
-        dismiss()
     }
     
     func dismissSignInSheet() {
         dismiss()
-    }
-    
-    func isControllerInSignInArray(controller: Controller) -> Bool {
-        controllersToSignIn.contains(controller)
     }
     
 }

@@ -2,7 +2,7 @@
 
 iPad console app for the ATC Pager platform — the shared workstation board D01
 controllers are paged from (the v3 console principal). Part of `~/src/comeonback`
-(see root `CLAUDE.md`). SwiftUI, single app target, **no third-party dependencies**,
+(see root `CLAUDE.md`). SwiftUI, one app target plus a unit test target, **no third-party dependencies**,
 iPad-only (landscape, full-screen; `UIRequiresFullScreenIgnoredStartingWithVersion=99`
 keeps that on iPadOS 26+). Bundle id `co.amalgamated.ComeOnBackPager`, team
 `9XKN747L88`, automatic signing, deploy target iOS 16.2. OAuth callback URL scheme:
@@ -45,8 +45,10 @@ xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
   -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
-No test target yet — CI (`.github/workflows/ci.yml`, macos-15 / released Xcode 16) is
-an unsigned compile check: generate + the sim build above.
+Unit tests live in `Tests/` (target `ComeOnBackPagerTests`, hosted in the app, no real
+network). CI (`.github/workflows/ci.yml`) runs them on an iPad simulator with Xcode 16 and
+separately compiles Release for the device SDK with Xcode 26, as `release.yml` does. Both
+are unsigned. Previews that use Debug-only helpers must sit inside `#if DEBUG`.
 
 ## Deploy
 
@@ -96,6 +98,11 @@ scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read
 
 ## Conventions
 
+- Board writes from a view go through `PagingViewModel.perform(_ action: ConsoleAction)`,
+  which records a failure for `ActionBanners` to show. Close a screen only when it
+  returns true. A new screen that writes needs `.actionBanners(ownActions:onConfirmed:)`.
+- The API has no duplicate check. A new `ConsoleAction` case must say in
+  `ActionStanding.swift` when the board shows it as done and when resending is still safe.
 - Edits go in a worktree dir, never `.bare/`. Secrets are gitignored — never commit them.
 - v3 wire contract: `../../api/main/docs/api/v3-mobile-contract.md`. Migration plan:
   `docs/2026-07-09-pager-v3-migration-plan.md` (workspace root `docs/`).

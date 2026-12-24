@@ -88,19 +88,6 @@ extension BeBack: CustomStringConvertible {
     }
 }
 
-extension BeBack: Comparable {
-    /// Sentinels (ASAP/SOON/unknown, no clock time) sort ahead of timed be-backs —
-    /// "come back now/soon" first — then timed ones by clock.
-    static func < (lhs: BeBack, rhs: BeBack) -> Bool {
-        switch (lhs.atTime, rhs.atTime) {
-        case let (l?, r?): return l < r
-        case (nil, _?): return true
-        case (_?, nil): return false
-        case (nil, nil): return false
-        }
-    }
-}
-
 extension BeBack: Decodable {
     enum CodingKeys: String, CodingKey {
         case forPosition

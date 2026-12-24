@@ -23,8 +23,7 @@ struct SelectableChip: View {
             if let icon { Image(systemName: icon) }
             Text(label).fontWeight(.semibold)
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
+        .shrinksToFit()
         .frame(maxWidth: .infinity)
         .frame(minHeight: minHeight)
         .padding(.horizontal, Spacing.sm)
@@ -36,7 +35,7 @@ struct SelectableChip: View {
 
     private var fill: Color {
         if selected { return .accentColor }
-        if let role { return role.opacity(0.18) }
+        if let role { return role.opacity(Color.roleTint) }
         return .tileFill
     }
 }

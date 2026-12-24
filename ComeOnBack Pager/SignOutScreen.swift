@@ -26,11 +26,15 @@ struct SignOutScreen: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "SignOutScreen")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
-    @State var controllersToSignOut: [Controller] = []
+    @State private var selectedInitials: Set<String> = []
+    @State private var attempt = UUID()
     
     @State var selectedSignOutFilterOption: SignOutFilterOptions = .all
     @State var selectedSignOutSortOption: SignOutSortOptions = .time
-    
+    let columns = [
+        GridItem(.adaptive(minimum: 175))
+    ]
+
     private func sortedBySignIn(lhs: Controller, rhs: Controller) -> Bool {
         guard let lhsTime = lhs.signInTime, let rhsTime = rhs.signInTime else {
             logger.error("Could not sort controllers without signInTime")
@@ -60,8 +64,12 @@ struct SignOutScreen: View {
             return (pagingVM.onBreak + pagingVM.newlySignedIn).sorted(by: selectedSortingMethod)
         }
     }
-    
-    
+
+    private var selection: RosterSelection {
+        RosterSelection(selectedInitials, in: pagingVM.signedIn, visible: controllers)
+    }
+    private var signOutAction: ConsoleAction { .signOut(selection.controllers, attempt: attempt) }
+
     var body: some View {
         VStack {
             Picker("", selection: $selectedSignOutFilterOption) {
@@ -79,29 +87,23 @@ struct SignOutScreen: View {
             HStack {
                 Spacer()
                 Button("Select All") {
-                    controllersToSignOut = controllers
+                    selectedInitials = Set(controllers.map(\.initials))
                 }
                 Spacer()
                 Button("Select None") {
-                    controllersToSignOut = []
+                    selectedInitials = []
                 }
                 Spacer()
             } // HStack
             
             ScrollView {
-                VStack(spacing: Spacing.sm) {
+                // Same adaptive grid as SignInScreen, so both screens lay initials out alike.
+                LazyVGrid(columns: columns, spacing: Spacing.lg) {
                     ForEach(controllers) { controller in
                         let signInTime = controller.signInTime?.relative() ?? ""
                         SelectableChip(label: "\(controller.initials) — \(signInTime)",
-                                       selected: controllerIsInSignOutArray(controller: controller))
-                            .frame(width: 250)
-                            .onTapGesture {
-                                if controllerIsInSignOutArray(controller: controller) {
-                                    controllersToSignOut.removeAll { $0.initials == controller.initials }
-                                } else {
-                                    controllersToSignOut.append(controller)
-                                }
-                            }
+                                       selected: selectedInitials.contains(controller.initials))
+                            .onTapGesture { selectedInitials.formSymmetricDifference([controller.initials]) }
                     } // forEach
                 }
             } // ScrollView
@@ -110,11 +112,13 @@ struct SignOutScreen: View {
                 Button("Cancel", role: .cancel, action: dismissSignOutSheet)
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                Button("Sign out", action: signOutControllers)
+                Button(selection.buttonTitle("Sign out"), action: signOutControllers)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .disabled(pagingVM.isRunning(signOutAction) || selection.controllers.isEmpty)
             } //HStack
         } // VStack
+        .actionBanners(ownActions: [signOutAction]) { dismiss() }
     } // Body
     
     func dismissSignOutSheet() {
@@ -123,24 +127,8 @@ struct SignOutScreen: View {
     
     func signOutControllers() {
         Task {
-            do {
-                // Remove any controllers that are in controllersToSignOut
-                // but are not visible due to another filter
-                controllersToSignOut = controllersToSignOut.filter { controller in
-                    controllers.contains { $0 == controller }
-                }
-                
-                try await pagingVM.signOut(controllers: controllersToSignOut)
-            } catch {
-                logger.error("\(error)")
-            }
+            if await pagingVM.perform(signOutAction) { dismiss() }
         }
-        
-        dismiss()
-    }
-    
-    func controllerIsInSignOutArray(controller: Controller) -> Bool {
-        controllersToSignOut.contains(controller)
     }
 }
 

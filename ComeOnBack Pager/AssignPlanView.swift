@@ -9,10 +9,8 @@
 //
 
 import SwiftUI
-import OSLog
 
 struct AssignPlanView: View {
-    private let logger = Logger(subsystem: Logger.subsystem, category: "AssignPlanView")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
 
@@ -20,8 +18,6 @@ struct AssignPlanView: View {
 
     @State private var pickedController: String?
     @State private var pickedTeam: Int?
-    @State private var working = false
-    @State private var errorMessage: String?
 
     private let columns = [GridItem(.adaptive(minimum: 90))]
 
@@ -31,7 +27,15 @@ struct AssignPlanView: View {
             .sorted { $0.initials < $1.initials }
     }
 
-    private var canAssign: Bool { !working && (pickedController != nil || pickedTeam != nil) }
+    private var assignee: PageTarget? {
+        if let controller = singles.first(where: { $0.initials == pickedController }) {
+            return .controller(controller)
+        }
+        return pagingVM.teamUnits.first { $0.id == pickedTeam }.map { .team($0) }
+    }
+
+    private var working: Bool { pagingVM.isRunning(.cancelPlan(plan)) }
+    private var canAssign: Bool { !working && assignee != nil }
 
     var body: some View {
         ScrollView {
@@ -68,10 +72,6 @@ struct AssignPlanView: View {
                     }
                 }
 
-                if let errorMessage {
-                    Text(errorMessage).foregroundColor(.red)
-                }
-
                 HStack(spacing: Spacing.lg) {
                     Button(action: assign) {
                         HStack {
@@ -94,6 +94,8 @@ struct AssignPlanView: View {
             }
             .padding()
         }
+        // Assign and cancel share an id, so this covers both.
+        .actionBanners(ownActions: [.cancelPlan(plan)]) { dismiss() }
         .navigationTitle("Fill \(plan.position) @ \(displayTime(plan.time))")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -105,34 +107,17 @@ struct AssignPlanView: View {
     }
 
     private func assign() {
-        working = true
-        errorMessage = nil
-        Task {
-            do {
-                try await pagingVM.assignPlanned(
-                    plan, controllerInitials: pickedController, teamId: pickedTeam
-                )
-                await MainActor.run { dismiss() }
-            } catch {
-                await MainActor.run { errorMessage = "Assignment failed." }
-                logger.error("assignPlanned: \(error)")
-            }
-            await MainActor.run { working = false }
-        }
+        guard let assignee else { return }
+        performThenClose(.assignPlan(plan, to: assignee))
     }
 
     private func cancelPlan() {
-        working = true
-        errorMessage = nil
+        performThenClose(.cancelPlan(plan))
+    }
+
+    private func performThenClose(_ action: ConsoleAction) {
         Task {
-            do {
-                try await pagingVM.cancelPlanned(plan)
-                await MainActor.run { dismiss() }
-            } catch {
-                await MainActor.run { errorMessage = "Couldn't cancel the plan." }
-                logger.error("cancelPlanned: \(error)")
-            }
-            await MainActor.run { working = false }
+            if await pagingVM.perform(action) { dismiss() }
         }
     }
 }

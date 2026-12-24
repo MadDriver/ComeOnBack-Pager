@@ -1,15 +1,14 @@
 import SwiftUI
-import OSLog
 
 struct AvailableCellView: View {
-    private let logger = Logger(subsystem: Logger.subsystem, category: "AvailableCellView")
     @EnvironmentObject var pagingVM: PagingViewModel
-    @State private var movingController: Bool = false
-    @State private var processingPhoneTap = false
 
     var controller: Controller
     /// The planned position this be-back fills, if any — shown as a "plan:" badge.
     var plan: PlannedPosition? = nil
+
+    private var moveAction: ConsoleAction { .moveOnPosition(.controller(controller), position: nil) }
+    private var ackAction: ConsoleAction { .acknowledge(controller) }
 
     /// Green when acknowledged, orange (pending) otherwise, gray with no be-back.
     private var phoneColor: Color {
@@ -24,56 +23,49 @@ struct AvailableCellView: View {
             moveButton
                 .frame(width: BoardColumns.action)
 
-            Text(controller.initials)
-                .fontWeight(.semibold)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ControllerLabel(initials: controller.initials, name: controller.name)
+                .controllerColumn()
 
-            Group {
+            ZStack {
                 if let beBack = controller.beBack { Text(beBack.stringValue) }
             }
-            .font(.body.monospacedDigit())
+            .font(.title3.weight(.semibold).monospacedDigit())
             .frame(width: BoardColumns.time)
 
-            Group {
+            ZStack {
                 if let forPosition = controller.beBack?.forPosition { Text(forPosition) }
             }
+            .font(.body.weight(.semibold))
             .frame(width: BoardColumns.position)
 
-            Group {
+            ZStack {
                 if let plan { PlanBadge(position: plan.position) }
             }
             .frame(width: BoardColumns.plan, alignment: .leading)
 
-            statusColumn
+            ZStack { statusColumn }
                 .frame(width: BoardColumns.status)
+
+            Spacer(minLength: 0)
         }
-        .frame(height: BoardColumns.rowHeight)
+        .shrinksToFit()
+        .frame(minHeight: BoardColumns.rowHeight)
     }
 
     @ViewBuilder
     private var moveButton: some View {
+        let moving = pagingVM.isRunning(moveAction)
         Button {
-            if movingController { return }
-            movingController = true
-            Task {
-                do {
-                    try await pagingVM.moveControllerToOnPosition(controller)
-                    await MainActor.run { movingController = false }
-                } catch {
-                    await MainActor.run { movingController = false }
-                    logger.error("With controller \(controller): \(error)")
-                }
-            }
+            Task { await pagingVM.perform(moveAction) }
         } label: {
-            if movingController {
+            if moving {
                 ProgressView().tint(.accentColor)
             } else {
                 Image(systemName: "arrowshape.left")
             }
         }
         .buttonStyle(.plain)
-        .disabled(movingController)
+        .disabled(moving)
     }
 
     /// Ack indicator for registered controllers; a tappable phone (ack-by-phone) for
@@ -83,30 +75,32 @@ struct AvailableCellView: View {
         if let beBack = controller.beBack, controller.registered {
             AckIcon(acknowledged: beBack.acknowledged == true)
         } else if !controller.registered {
-            if processingPhoneTap {
-                ProgressView()
-            } else {
-                Image(systemName: "phone.fill")
-                    .foregroundColor(phoneColor).fontWeight(.semibold)
-                    .onTapGesture {
-                        guard controller.beBack != nil else { return }
-                        processingPhoneTap = true
-                        Task {
-                            do {
-                                logger.debug("Processing phone tap ack")
-                                try await pagingVM.ackBeBack(forController: controller)
-                                processingPhoneTap = false
-                            } catch {
-                                processingPhoneTap = false
-                                logger.error("Error ackBeBack \(error)")
-                            }
-                        }
+            let acknowledging = pagingVM.isRunning(ackAction)
+            // A real Button, like `moveButton`: an `.onTapGesture` here lost the tap to
+            // the row's NavigationLink, so ack-by-phone never fired.
+            Button {
+                // On behalf of a controller who was reached by phone.
+                Task { await pagingVM.perform(ackAction) }
+            } label: {
+                Group {
+                    if acknowledging {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "phone.fill")
+                            .foregroundColor(phoneColor).fontWeight(.semibold)
                     }
+                }
+                .frame(width: BoardColumns.status, height: BoardColumns.rowHeight)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            // Nothing to acknowledge until they've been paged (gray phone).
+            .disabled(controller.beBack == nil || acknowledging)
         }
     }
 }
 
+#if DEBUG
 struct StripView_Previews: PreviewProvider {
     static var previews: some View {
         List {
@@ -116,3 +110,4 @@ struct StripView_Previews: PreviewProvider {
         .environmentObject(PagingViewModel.preview)
     }
 }
+#endif

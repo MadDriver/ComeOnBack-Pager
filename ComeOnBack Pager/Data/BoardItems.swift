@@ -79,16 +79,17 @@ enum OnPositionRow: Identifiable, Hashable {
     }
 }
 
-/// Callup-queue sort key: ASAP first, then SOON, then `HH:MM` ascending, unknown
+/// Callup-queue sort key: ASAP first, then SOON, then `HH:MM` soonest first (across
+/// midnight too, see `BasicTime.minutesAway`), unknown
 /// sentinels last (mirrors `board.ts:timeRank`). Applied to be-back / plan times so
 /// paged controllers, teams, and plan holes interleave in one ordered list.
-func timeRank(_ time: String?) -> (Int, Int) {
+func timeRank(_ time: String?, now: Date) -> (Int, Int) {
     switch time {
     case "ASAP": return (0, 0)
     case "SOON": return (1, 0)
     default:
         guard let time, let t = try? BasicTime(time) else { return (3, 0) }
-        return (2, t.hours * 60 + t.minutes)
+        return (2, t.minutesAway(from: now))
     }
 }
 

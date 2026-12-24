@@ -20,15 +20,22 @@ struct MessagesView: View {
     @State private var selectedMessage: CannedMessage?
     @State private var picked: Set<String> = []
     @State private var results: [SendResult]?
-    @State private var sending = false
     @State private var loadError: String?
-    @State private var sendError: String?
+    @State private var attempt = UUID()
 
     private let columns = [GridItem(.adaptive(minimum: 90))]
 
     private var recipients: [Controller] {
         pagingVM.signedIn.sorted { $0.initials < $1.initials }
     }
+
+    private var sendAction: ConsoleAction? {
+        selectedMessage.map {
+            .sendMessage($0, to: recipients.filter { picked.contains($0.initials) }, attempt: attempt)
+        }
+    }
+    private var sending: Bool { sendAction.map { pagingVM.isRunning($0) } ?? false }
+    private var pickedCount: Int { recipients.filter { picked.contains($0.initials) }.count }
 
     var body: some View {
         NavigationStack {
@@ -38,11 +45,18 @@ struct MessagesView: View {
                 } else if let messages {
                     picker(messages)
                 } else if let loadError {
-                    ContentUnavailableFallback(text: loadError)
+                    VStack {
+                        ContentUnavailableFallback(text: loadError)
+                        Button("Retry") { Task { await load() } }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .padding()
+                    }
                 } else {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .actionBanners(ownActions: [sendAction].compactMap { $0 }) { dismiss() }
             .navigationTitle("Send Message")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -50,13 +64,16 @@ struct MessagesView: View {
                 }
             }
         }
-        .task {
-            do {
-                messages = try await pagingVM.listMessages().sorted { $0.sortOrder < $1.sortOrder }
-            } catch {
-                loadError = "Couldn't load messages. Pull to retry."
-                logger.error("listMessages: \(error)")
-            }
+        .task { await load() }
+    }
+
+    private func load() async {
+        loadError = nil
+        do {
+            messages = try await pagingVM.listMessages().sorted { $0.sortOrder < $1.sortOrder }
+        } catch {
+            loadError = "Couldn't load messages."
+            logger.error("listMessages: \(error)")
         }
     }
 
@@ -139,21 +156,18 @@ struct MessagesView: View {
                       systemImage: "phone.fill")
                     .font(.caption).foregroundColor(.pendingOrange)
             }
-            if let sendError {
-                Text(sendError).font(.caption).foregroundColor(.red)
-            }
             Button {
                 send()
             } label: {
                 HStack {
                     if sending { ProgressView().tint(.white) }
-                    Text("Send (\(picked.count))")
+                    Text("Send (\(pickedCount))")
                 }
                 .frame(maxWidth: .infinity, minHeight: 56)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(sending || selectedMessage == nil || picked.isEmpty)
+            .disabled(sending || selectedMessage == nil || pickedCount == 0)
         }
         .padding()
     }
@@ -180,20 +194,10 @@ struct MessagesView: View {
     }
 
     private func send() {
-        guard let message = selectedMessage, !picked.isEmpty else { return }
-        sending = true
-        sendError = nil
+        guard let sendAction else { return }
         Task {
-            do {
-                let outcomes = try await pagingVM.sendMessage(
-                    messageId: message.id, initials: Array(picked)
-                )
-                await MainActor.run { results = outcomes.sorted { $0.initials < $1.initials } }
-            } catch {
-                await MainActor.run { sendError = "Send failed. Check recipients and try again." }
-                logger.error("sendMessage: \(error)")
-            }
-            await MainActor.run { sending = false }
+            guard await pagingVM.perform(sendAction) else { return }
+            results = pagingVM.messageResults[attempt]?.sorted { $0.initials < $1.initials }
         }
     }
 }

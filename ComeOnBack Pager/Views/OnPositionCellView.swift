@@ -1,49 +1,44 @@
 import SwiftUI
-import OSLog
 
 struct OnPositionCellView: View {
     @EnvironmentObject var pagingVM: PagingViewModel
-    @State var performingTapGesture: Bool = false
-    
-    var controller: Controller
-    
-    var body: some View {
-        ZStack { // ZStack for a tapGesture for the entire row
-            HStack {
-                Text(" \(controller.atTime?.relative() ?? "")")
-                    .font(.body.monospacedDigit())
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(controller.initials)
-                    .fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                
-                if performingTapGesture {
+    var controller: Controller
+
+    private var moveAction: ConsoleAction { .moveOffPosition(.controller(controller)) }
+
+    var body: some View {
+        HStack(spacing: Spacing.md) {
+            ControllerLabel(initials: controller.initials, name: controller.name)
+
+            Spacer(minLength: Spacing.xs)
+
+            VStack(alignment: .trailing, spacing: 0) {
+                if let position = controller.position, !position.isEmpty {
+                    Text(position).font(.body.weight(.semibold))
+                }
+                Text(controller.atTime?.relative() ?? "")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .shrinksToFit()
+
+            Group {
+                if pagingVM.isRunning(moveAction) {
                     ProgressView()
                         .progressViewStyle(CircularProgressViewStyle(tint: Color.accentColor))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
                     Image(systemName: "arrowshape.right")
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .padding()
+            .frame(width: BoardColumns.status)
         }
-        .frame(height: 40)
+        .padding(.leading, Spacing.md)
+        .frame(minHeight: BoardColumns.rowHeight)
+        .contentShape(Rectangle()) // the whole row is the move-off target
         .onTapGesture {
-            if (performingTapGesture) { return }
-            performingTapGesture = true
-            
-            Task {
-                do {
-                    try await pagingVM.moveControllerToOnBreak(controller)
-                    await MainActor.run { performingTapGesture = false }
-                } catch {
-                    await MainActor.run { performingTapGesture = false }
-                    Logger(subsystem: Logger.subsystem, category: "OnPositionCellView").error("With controller \(controller): \(error)")
-                }
-            }
+            Task { await pagingVM.perform(moveAction) }
         }
     }
 }

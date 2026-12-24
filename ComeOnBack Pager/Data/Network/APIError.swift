@@ -39,6 +39,56 @@ enum APIError: Error, Equatable {
     case decoding
 }
 
+extension APIError {
+    /// The server may have applied the write even though this came back.
+    var outcomeUnknown: Bool {
+        switch self {
+        case .transport, .decoding: return true
+        case .server(let status, _, _): return status >= 500
+        default: return false
+        }
+    }
+
+    /// The session or the app itself is finished; the screen is being replaced.
+    var isTerminal: Bool {
+        switch self {
+        case .unauthorized, .forbidden, .upgradeRequired: return true
+        default: return false
+        }
+    }
+
+    var code: String? {
+        switch self {
+        case .conflict(let code, _), .server(_, let code, _), .forbidden(let code, _): return code
+        default: return nil
+        }
+    }
+
+    /// Why a write failed, in words for the person at the console. Says nothing about what
+    /// to do next: that depends on the board (`FailureAdvice`).
+    var userMessage: String {
+        switch self {
+        case .transport:
+            return "No answer from the server, so it may or may not have gone through."
+        case .transient(let message):
+            return message
+        case .conflict(code: "already_assigned", message: _):
+            // The server's own text advises cancelling, which would cancel a real page.
+            return "Someone has already been paged for this plan."
+        case .notFound(let message), .conflict(_, let message):
+            return message ?? "The server refused it."
+        case .server(let status, _, let message):
+            return message ?? "The server reported an error (\(status))."
+        case .decoding:
+            return "The server's reply could not be read, so it may or may not have gone through."
+        case .unauthorized, .forbidden:
+            return "This workstation is no longer enrolled."
+        case .upgradeRequired:
+            return "This app needs an update."
+        }
+    }
+}
+
 /// The `{"error": {code, message}}` envelope. Decoded best-effort — a non-envelope /
 /// unparseable error body maps to a status-only error, never a throw.
 struct APIErrorEnvelope: Decodable, Equatable {

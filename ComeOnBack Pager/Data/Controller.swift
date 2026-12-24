@@ -19,6 +19,15 @@ enum ControllerStatus: String, Decodable {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = ControllerStatus(rawValue: raw) ?? .unknown
     }
+
+    /// Anything but NOT_SIGNED_IN. An `.unknown` status is neither signed in nor not, so a
+    /// garbage record stays invisible rather than miscategorized.
+    var isSignedIn: Bool {
+        switch self {
+        case .AVAILABLE, .PAGED_BACK, .ON_POSITION, .OTHER_DUTIES, .SIGNED_IN: return true
+        case .NOT_SIGNED_IN, .unknown: return false
+        }
+    }
 }
 
 struct Controller: Identifiable {

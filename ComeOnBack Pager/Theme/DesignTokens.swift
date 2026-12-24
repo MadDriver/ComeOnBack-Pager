@@ -34,6 +34,8 @@ extension Color {
     /// Pending / plan / unassigned / not-yet-acknowledged.
     static let pendingOrange = Color.orange
     // Destructive / error is `Color.red`, used directly and only for genuine danger.
+    /// Opacity of a semantic color used as a background (role chips, banners).
+    static let roleTint = 0.18
     /// Text/icons that sit on the accent fill. White in light mode (on #0E7490),
     /// dark ink in dark mode (bright accents in dark mode take dark text) — keeps
     /// selected chips legible in both schemes. System `.borderedProminent` buttons

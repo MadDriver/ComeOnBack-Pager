@@ -44,10 +44,13 @@ struct HomeScreen: View {
             VStack(spacing: 0) {
                 topBar
                 Divider()
+                ActionBanners(showsPlanPrompts: true)
                 GeometryReader { geometry in
                     HStack(spacing: 0) {
+                        // 40/60: the AVAILABLE table no longer stretches to fill its
+                        // side, so the left column can afford wider, readable rows.
                         OnPositionView(items: pagingVM.onPositionItems)
-                            .frame(width: geometry.size.width * 0.33)
+                            .frame(width: geometry.size.width * 0.4)
                         Divider()
                         AvailableView()
                             .frame(maxWidth: .infinity)
@@ -105,9 +108,9 @@ struct HomeScreen: View {
                 Text(name)
                     .font(.headline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             HeaderView()
+                .layoutPriority(1) // the buttons shrink before the clock does
 
             Spacer()
 
@@ -149,6 +152,9 @@ struct HomeScreen: View {
                 Image(systemName: "ellipsis.circle").font(.title2)
             }
         }
+        // Everything here has to share one line, so past this size it would be cut off.
+        .shrinksToFit()
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.sm)
     }

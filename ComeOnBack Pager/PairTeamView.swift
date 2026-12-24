@@ -8,17 +8,13 @@
 //
 
 import SwiftUI
-import OSLog
 
 struct PairTeamView: View {
-    private let logger = Logger(subsystem: Logger.subsystem, category: "PairTeamView")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
 
     @State private var ojti: String?
     @State private var trainee: String?
-    @State private var working = false
-    @State private var errorMessage: String?
 
     private let columns = [GridItem(.adaptive(minimum: 90))]
 
@@ -28,6 +24,13 @@ struct PairTeamView: View {
             .filter { pagingVM.team(forInitials: $0.initials) == nil }
             .sorted { $0.initials < $1.initials }
     }
+
+    private var pairAction: ConsoleAction? {
+        guard let ojti = ojti.flatMap(pagingVM.getController(withInitials:)),
+              let trainee = trainee.flatMap(pagingVM.getController(withInitials:)) else { return nil }
+        return .pairTeam(ojti: ojti, trainee: trainee)
+    }
+    private var pairing: Bool { pairAction.map(pagingVM.isRunning) ?? false }
 
     var body: some View {
         NavigationStack {
@@ -39,20 +42,16 @@ struct PairTeamView: View {
                         section(title: "OJTI", pool: unteamed, selection: $ojti, exclude: trainee)
                         section(title: "TRAINEE", pool: unteamed, selection: $trainee, exclude: ojti)
 
-                        if let errorMessage {
-                            Text(errorMessage).foregroundColor(.red).padding(.horizontal)
-                        }
-
                         Button(action: pair) {
                             HStack {
-                                if working { ProgressView().tint(.white) }
+                                if pairing { ProgressView().tint(.white) }
                                 Text("Pair \(ojti ?? "—") + \(trainee ?? "—")")
                             }
                             .frame(maxWidth: .infinity, minHeight: 56)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
-                        .disabled(working || ojti == nil || trainee == nil)
+                        .disabled(pairing || pairAction == nil)
                         .padding(.horizontal)
                     }
 
@@ -63,10 +62,12 @@ struct PairTeamView: View {
                             HStack {
                                 Text(unit.label).bold()
                                 Spacer()
-                                Button(role: .destructive) { split(unit) } label: {
+                                Button(role: .destructive) {
+                                    Task { await pagingVM.perform(.splitTeam(unit)) }
+                                } label: {
                                     Label("Split", systemImage: "person.2.slash")
                                 }
-                                .disabled(working)
+                                .disabled(pagingVM.isRunning(.splitTeam(unit)))
                             }
                             .padding(.horizontal)
                         }
@@ -74,6 +75,7 @@ struct PairTeamView: View {
                 }
                 .padding(.top)
             }
+            .actionBanners(ownActions: [pairAction].compactMap { $0 }) { dismiss() }
             .navigationTitle("Training Teams")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -101,34 +103,9 @@ struct PairTeamView: View {
     }
 
     private func pair() {
-        guard let ojtiInitials = ojti, let traineeInitials = trainee,
-              let ojtiController = pagingVM.getController(withInitials: ojtiInitials),
-              let traineeController = pagingVM.getController(withInitials: traineeInitials) else { return }
-        working = true
-        errorMessage = nil
+        guard let pairAction else { return }
         Task {
-            do {
-                try await pagingVM.createTeam(ojti: ojtiController, trainee: traineeController)
-                await MainActor.run { dismiss() }
-            } catch {
-                await MainActor.run { errorMessage = "Pairing failed. Both must be signed in and un-teamed." }
-                logger.error("createTeam: \(error)")
-            }
-            await MainActor.run { working = false }
-        }
-    }
-
-    private func split(_ unit: TeamUnit) {
-        working = true
-        errorMessage = nil
-        Task {
-            do {
-                try await pagingVM.splitTeam(unit)
-            } catch {
-                await MainActor.run { errorMessage = "Split failed." }
-                logger.error("splitTeam: \(error)")
-            }
-            await MainActor.run { working = false }
+            if await pagingVM.perform(pairAction) { dismiss() }
         }
     }
 }

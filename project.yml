@@ -52,6 +52,20 @@ targets:
         Release:
           VALIDATE_PRODUCT: YES
 
+  ComeOnBackPagerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: ComeOnBack Pager
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: co.amalgamated.ComeOnBackPager.Tests
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "2"
+
 schemes:
   ComeOnBackPager:
     build:
@@ -61,6 +75,8 @@ schemes:
       config: Debug
     test:
       config: Debug
+      targets:
+        - ComeOnBackPagerTests
     profile:
       config: Release
     analyze:

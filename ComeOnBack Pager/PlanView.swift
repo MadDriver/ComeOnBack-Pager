@@ -8,10 +8,8 @@
 //
 
 import SwiftUI
-import OSLog
 
 struct PlanView: View {
-    private let logger = Logger(subsystem: Logger.subsystem, category: "PlanView")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
 
@@ -21,9 +19,7 @@ struct PlanView: View {
     @State private var selectedPreset: String?
     @State private var timePicker: TimeASAPPicker = .normal
 
-    @State private var working = false
-    @State private var overwritePrompt = false
-    @State private var errorMessage: String?
+    @State private var attempt = UUID()
 
     private let beBackMinutes = ["10", "15", "30", "40"]
     private let positionColumns = [GridItem(.adaptive(minimum: 90))]
@@ -37,8 +33,17 @@ struct PlanView: View {
     }
 
     private var existingPlan: PlannedPosition? {
-        guard let position else { return nil }
-        return pagingVM.plannedPositions.first { $0.position.uppercased() == position.uppercased() }
+        position.flatMap { pagingVM.facility?.plan(forPosition: $0) }
+    }
+
+    private func planAction(overwrite: Bool) -> ConsoleAction {
+        .createPlan(position: position ?? "", time: timeString ?? "", existing: existingPlan,
+                    overwrite: overwrite, attempt: attempt)
+    }
+    private var working: Bool { pagingVM.isRunning(planAction(overwrite: false)) }
+    /// The server found a plan for this position, so ask whether to overwrite it.
+    private var conflict: ActionFailure? {
+        pagingVM.failure(for: planAction(overwrite: false)).flatMap { $0.code == "plan_exists" ? $0 : nil }
     }
 
     private var isSubmittable: Bool { !working && position != nil && timeString != nil }
@@ -46,13 +51,15 @@ struct PlanView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if overwritePrompt {
-                    overwriteConfirm
+                if let conflict {
+                    overwriteConfirm(conflict)
                 } else {
                     form
                 }
             }
+            .actionBanners(ownActions: [planAction(overwrite: false)]) { dismiss() }
             .navigationTitle("Plan a Position")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
@@ -65,36 +72,43 @@ struct PlanView: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
-                SectionHeader("Position")
-                LazyVGrid(columns: positionColumns, spacing: Spacing.md) {
-                    ForEach(knownPositions, id: \.self) { pos in
-                        Button {
-                            position = (position == pos) ? nil : pos
-                        } label: {
-                            SelectableChip(label: pos, selected: position == pos)
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    SectionHeader("Position")
+                    LazyVGrid(columns: positionColumns, spacing: Spacing.sm) {
+                        ForEach(knownPositions, id: \.self) { pos in
+                            Button {
+                                position = (position == pos) ? nil : pos
+                            } label: {
+                                SelectableChip(label: pos, selected: position == pos, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
-                SectionHeader("Time")
-                Picker("Time", selection: $timePicker) {
-                    ForEach(TimeASAPPicker.allCases) { Text($0.description) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: timePicker) { _ in
-                    switch timePicker {
-                    case .normal: minuteSelected(clockMinutes)
-                    case .asap: timeString = "ASAP"
-                    case .soon: timeString = "SOON"
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    SectionHeader("Time")
+                    Picker("Time", selection: $timePicker) {
+                        ForEach(TimeASAPPicker.allCases) { Text($0.description) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: timePicker) { _ in
+                        switch timePicker {
+                        case .normal: minuteSelected(clockMinutes)
+                        case .asap: timeString = "ASAP"
+                        case .soon: timeString = "SOON"
+                        }
                     }
                 }
 
                 if timePicker == .normal {
-                    HStack(spacing: Spacing.lg) {
+                    HStack(spacing: Spacing.xl) {
+                        // aspectRatio before frame: ClockView is a GeometryReader, so with
+                        // the frame first it claimed a full-width square inside the
+                        // ScrollView and pushed itself far below the picker.
                         ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected)
-                            .frame(maxWidth: 320)
                             .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: 360)
                         VStack(spacing: Spacing.sm) {
                             ForEach(beBackMinutes, id: \.self) { minute in
                                 Button {
@@ -112,11 +126,7 @@ struct PlanView: View {
                     .frame(maxWidth: .infinity)
                 } else {
                     Text(timePicker.description).font(.largeTitle).bold()
-                        .frame(maxWidth: .infinity).padding()
-                }
-
-                if let errorMessage {
-                    Text(errorMessage).foregroundColor(.red)
+                        .frame(maxWidth: .infinity).padding(.vertical, Spacing.sm)
                 }
 
                 Button(action: { create(overwrite: false) }) {
@@ -135,7 +145,7 @@ struct PlanView: View {
     }
 
     @ViewBuilder
-    private var overwriteConfirm: some View {
+    private func overwriteConfirm(_ conflict: ActionFailure) -> some View {
         VStack(spacing: 20) {
             Text("A plan for \(position ?? "") already exists"
                  + (existingPlan.map { " (@ \(displayTime($0.time))\($0.status == "paged" ? ", already paged" : ""))" } ?? "")
@@ -146,7 +156,7 @@ struct PlanView: View {
                     .font(.caption).foregroundColor(.secondary)
             }
             HStack(spacing: 24) {
-                Button("Back") { overwritePrompt = false }
+                Button("Back") { pagingVM.dismiss(conflict) }
                     .buttonStyle(.bordered)
                 Button("Overwrite", role: .destructive) { create(overwrite: true) }
                     .buttonStyle(.borderedProminent)
@@ -170,20 +180,10 @@ struct PlanView: View {
     }
 
     private func create(overwrite: Bool) {
-        guard let position, let timeString else { return }
-        working = true
-        errorMessage = nil
+        guard position != nil, timeString != nil else { return }
+        let action = planAction(overwrite: overwrite)
         Task {
-            do {
-                try await pagingVM.createPlanned(position: position, time: timeString, overwrite: overwrite)
-                await MainActor.run { dismiss() }
-            } catch APIError.conflict {
-                await MainActor.run { overwritePrompt = true }
-            } catch {
-                await MainActor.run { errorMessage = "Couldn't create the plan." }
-                logger.error("createPlanned: \(error)")
-            }
-            await MainActor.run { working = false }
+            if await pagingVM.perform(action) { dismiss() }
         }
     }
 }
