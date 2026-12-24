@@ -15,6 +15,7 @@ struct RecordedRequest: Equatable {
     let path: String
     let body: NSDictionary
     let ifNoneMatch: String?
+    let timeout: TimeInterval
 
     /// "POST controllers/AB/beback"
     var line: String { "\(method) \(path)" }
@@ -130,7 +131,8 @@ final class StubProtocol: URLProtocol {
             method: request.httpMethod ?? "",
             path: path,
             body: body ?? [:],
-            ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match")
+            ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"),
+            timeout: request.timeoutInterval
         )
 
         // Off URLSession's loading thread, because a gated answer blocks.

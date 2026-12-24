@@ -8,13 +8,16 @@
 import Foundation
 
 enum BoardJSON {
-    static func board(controllers: [String], teams: [String] = [], plans: [String] = []) -> StubResponse {
+    /// `version` becomes the ETag, which the server moves with every accepted write.
+    static func board(
+        controllers: [String], teams: [String] = [], plans: [String] = [], version: Int? = nil
+    ) -> StubResponse {
         .http(200, """
             {"name":"Test","areas":[{"name":"A","positions":["LC1","LC2"],
             "controllers":[\(controllers.joined(separator: ","))]}],
             "trainingTeams":[\(teams.joined(separator: ","))],
             "plannedPositions":[\(plans.joined(separator: ","))]}
-            """)
+            """, headers: version.map { ["Etag": "\"\($0)\""] } ?? [:])
     }
 
     /// `minute` sets how long they have been in this status, `signedIn` this sign-in.

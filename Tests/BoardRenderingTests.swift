@@ -76,6 +76,15 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(signOut, "sign-out", at: .large, contains: ["Sign out", "Page failed: CD"])
     }
 
+    func testAnOldBoardSaysSoOverAForm() async throws {
+        var clock = localTime(10, 5)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { clock })
+        await viewModel.refresh()
+        clock = localTime(10, 6)
+        let signOut = SignOutScreen().environmentObject(viewModel)
+        try await assertReadable(signOut, "old-board", at: .large, contains: ["Board last updated 10:05"])
+    }
+
     // MARK: - Helpers
 
     private func board() -> some View {

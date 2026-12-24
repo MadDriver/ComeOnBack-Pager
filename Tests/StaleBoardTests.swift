@@ -1,0 +1,234 @@
+//
+//  StaleBoardTests.swift
+//  ComeOnBackPagerTests
+//
+//  Several consoles share one board. A write based on an older board than the server's must
+//  not undo what another console did since.
+//
+
+import XCTest
+@testable import ComeOnBack_Pager
+
+@MainActor
+final class StaleBoardTests: XCTestCase {
+    private var server: StubServer!
+    private var viewModel: PagingViewModel!
+    private var clock: Date!
+
+    private let available = BoardJSON.controller("AB", "AVAILABLE")
+
+    override func setUp() async throws {
+        server = StubServer()
+        clock = localTime(10, 0)
+        viewModel = PagingViewModel(api: server.makeClient(), now: { [unowned self] in clock })
+    }
+
+    private func paged(_ time: String, for position: String? = "LC2") -> String {
+        BoardJSON.controller("AB", "PAGED_BACK", page: time, for: position)
+    }
+
+    /// What the server holds from now on; the app does not know yet.
+    private func serverHas(_ controllers: String..., version: Int) {
+        server.board = BoardJSON.board(controllers: controllers, version: version)
+    }
+
+    private func ab() throws -> Controller {
+        try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+    }
+
+    private func pageAB(at time: String) throws -> ConsoleAction {
+        .page(.controller(try ab()), BeBack(timeString: time, forPosition: "LC2"))
+    }
+
+    private func onlyFailure(line: UInt = #line) throws -> ActionFailure {
+        XCTAssertEqual(viewModel.failures.count, 1, line: line)
+        return try XCTUnwrap(viewModel.failures.first, line: line)
+    }
+
+    // MARK: - A lost reply, then someone else's cancel
+
+    func testRetryIsNotOfferedOnceTheBoardHasMovedOn() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.write = .offline
+        await viewModel.perform(try pageAB(at: "ASAP"))
+        XCTAssertEqual(viewModel.advice(for: try onlyFailure()), .retry)
+
+        // Paged and cancelled since: AB looks exactly as before.
+        serverHas(available, version: 3)
+        await viewModel.refresh()
+
+        let failure = try onlyFailure()
+        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+        XCTAssertTrue(failure.explanation(viewModel.advice(for: failure)).contains("check AB"))
+    }
+
+    func testRetryTappedBeforeThePollDoesNotUndoACancel() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.write = .offline
+        let action = try pageAB(at: "ASAP")
+        await viewModel.perform(action)
+        server.write = .ok
+        serverHas(available, version: 3)
+
+        let sent = await viewModel.retry(try onlyFailure())
+
+        XCTAssertFalse(sent)
+        XCTAssertEqual(server.writes.count, 1)
+        XCTAssertEqual(viewModel.advice(for: try onlyFailure()), .boardChanged)
+
+        let sentOnPurpose = await viewModel.perform(action)
+        XCTAssertTrue(sentOnPurpose, "Once told, the person can still page from the form")
+        XCTAssertEqual(server.writes.count, 2)
+    }
+
+    func testRetrySendsWhileTheBoardHasNotMoved() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.write = .offline
+        await viewModel.perform(try pageAB(at: "ASAP"))
+        server.write = .ok
+        let sent = await viewModel.retry(try onlyFailure())
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.writes.count, 2)
+    }
+
+    func testARefusedWriteCanBeRetriedAfterOthersHaveMoved() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.write = .error(429, code: "rate_limited", message: "Too many requests.")
+        await viewModel.perform(try pageAB(at: "ASAP"))
+        serverHas(available, version: 2)
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.advice(for: try onlyFailure()), .retry, "It certainly was not applied")
+    }
+
+    func testRepeatedPageThatWentThroughIsNotSentAgain() async throws {
+        serverHas(paged("10:10"), version: 1)
+        await viewModel.refresh()
+        let after = BoardJSON.board(controllers: [paged("10:10")], version: 2)
+        server.onWrite = { [server] in server!.board = after }
+        server.write = .offline
+
+        await viewModel.perform(try pageAB(at: "10:10"))
+        let failure = try onlyFailure()
+        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+        await viewModel.retry(failure)
+
+        XCTAssertEqual(server.writes.count, 1)
+    }
+
+    // MARK: - Waking up with an old board
+
+    func testAnOldBoardIsCheckedBeforePaging() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        serverHas(paged("10:10"), version: 2)
+        clock.addTimeInterval(11)
+
+        let sent = await viewModel.perform(try pageAB(at: "10:20"))
+
+        XCTAssertFalse(sent)
+        XCTAssertTrue(server.writes.isEmpty, "It would have replaced 10:10")
+        XCTAssertEqual(try ab().beBack?.stringValue, "10:10")
+        XCTAssertEqual(viewModel.advice(for: try onlyFailure()), .boardChanged)
+
+        let sentOnPurpose = await viewModel.perform(try pageAB(at: "10:20"))
+        XCTAssertTrue(sentOnPurpose)
+        XCTAssertEqual(server.writes.count, 1)
+    }
+
+    func testAnOldBoardDoesNotStopAPageNobodyElseTouched() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        serverHas(available, BoardJSON.controller("CD", "AVAILABLE"), version: 2)
+        clock.addTimeInterval(11)
+
+        let sent = await viewModel.perform(try pageAB(at: "10:20"))
+
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.requests.prefix(3).map(\.line), ["GET ", "GET ", "POST controllers/AB/beback"])
+    }
+
+    func testARecentBoardIsNotCheckedFirst() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        clock.addTimeInterval(9)
+        await viewModel.perform(try pageAB(at: "10:20"))
+        XCTAssertEqual(server.requests.prefix(2).map(\.line), ["GET ", "POST controllers/AB/beback"])
+    }
+
+    func testAnOldBoardThatCannotBeRefreshedSendsNothing() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        server.board = .offline
+        clock.addTimeInterval(11)
+
+        let sent = await viewModel.perform(try pageAB(at: "10:20"))
+
+        XCTAssertFalse(sent)
+        XCTAssertTrue(server.writes.isEmpty)
+        let failure = try onlyFailure()
+        XCTAssertFalse(failure.outcomeUnknown)
+        XCTAssertTrue(failure.reason.contains("nothing was sent"), failure.reason)
+        XCTAssertEqual(viewModel.advice(for: failure), .retry)
+    }
+
+    func testABoardAskedForBeforeSleepingIsOldWhenItArrives() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        let gate = DispatchSemaphore(value: 0)
+        server.boardGate = gate
+        let fetch = Task { await viewModel.refresh() }
+        while server.boardFetches.count < 2 { try await Task.sleep(nanoseconds: 5_000_000) }
+        server.boardGate = nil
+        clock.addTimeInterval(3600)
+        gate.signal()
+        _ = await fetch.value
+        serverHas(paged("11:10"), version: 2)
+
+        await viewModel.perform(try pageAB(at: "11:20"))
+
+        XCTAssertTrue(server.writes.isEmpty)
+    }
+
+    func testRequestsGiveUpAfterTenSeconds() async throws {
+        serverHas(available, version: 1)
+        await viewModel.refresh()
+        await viewModel.perform(try pageAB(at: "ASAP"))
+        XCTAssertEqual(server.requests.prefix(2).map(\.timeout), [10, 10])
+    }
+
+    // MARK: - Acknowledging what was on screen
+
+    func testAcknowledgeSaysWhatWasOnScreen() async throws {
+        serverHas(paged("9:40"), version: 1)
+        await viewModel.refresh()
+        await viewModel.perform(.acknowledge(try ab()))
+        serverHas(paged("ASAP", for: nil), version: 2)
+        await viewModel.refresh()
+        await viewModel.perform(.acknowledge(try ab()))
+        XCTAssertEqual(server.writes.map(\.body), [["time": "09:40", "forPosition": "LC2"], ["time": "ASAP"]])
+    }
+
+    func testAcknowledgingAChangedPageShowsTheNewOne() async throws {
+        serverHas(paged("10:10"), version: 1)
+        await viewModel.refresh()
+        serverHas(paged("10:20"), version: 2)
+        server.write = .error(409, code: "recall_changed", message: "The recall is now for 10:20, not 10:10.")
+
+        let acknowledged = await viewModel.perform(.acknowledge(try ab()))
+
+        XCTAssertFalse(acknowledged)
+        XCTAssertEqual(try ab().beBack?.stringValue, "10:20")
+        let failure = try onlyFailure()
+        XCTAssertEqual(failure.reason, "The recall is now for 10:20, not 10:10.")
+        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+
+        server.write = .ok
+        await viewModel.perform(.acknowledge(try ab()))
+        XCTAssertEqual(server.writes.map { $0.body["time"] as? String }, ["10:10", "10:20"])
+        XCTAssertTrue(viewModel.failures.isEmpty)
+    }
+}
