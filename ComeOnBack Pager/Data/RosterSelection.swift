@@ -13,9 +13,10 @@ struct RosterSelection {
     let hiddenCount: Int
 
     /// `selected` holds initials, not `Controller`s: a poll replaces those, and a changed
-    /// one would no longer match its selection.
-    init(_ selected: Set<String>, in roster: [Controller], visible: [Controller]) {
-        controllers = roster.filter { selected.contains($0.initials) }
+    /// one would no longer match its selection. The people are sent as `opened` has them, so
+    /// that what changed since is noticed.
+    init(_ selected: Set<String>, in roster: [Controller], visible: [Controller], opened: Facility? = nil) {
+        controllers = roster.filter { selected.contains($0.initials) }.map { opened?.current($0) ?? $0 }
         let shown = Set(visible.map(\.initials))
         hiddenCount = controllers.filter { !shown.contains($0.initials) }.count
     }

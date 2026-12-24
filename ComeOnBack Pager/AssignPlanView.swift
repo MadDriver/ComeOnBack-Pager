@@ -18,6 +18,9 @@ struct AssignPlanView: View {
 
     @State private var pickedController: String?
     @State private var pickedTeam: Int?
+    /// The board when this opened, or when an attempt was last answered. What is sent carries
+    /// the people as they were then, so a change made meanwhile is noticed.
+    @State private var openedOn: Facility?
 
     private let columns = [GridItem(.adaptive(minimum: 90))]
 
@@ -33,6 +36,8 @@ struct AssignPlanView: View {
         }
         return pagingVM.teamUnits.first { $0.id == pickedTeam }.map { .team($0) }
     }
+
+    private var planAsOpened: PlannedPosition { openedOn?.current(plan) ?? plan }
 
     private var working: Bool { pagingVM.isRunning(.cancelPlan(plan)) }
     private var canAssign: Bool { !working && assignee != nil }
@@ -94,6 +99,7 @@ struct AssignPlanView: View {
             }
             .padding()
         }
+        .onAppear { openedOn = openedOn ?? pagingVM.facility }
         // Assign and cancel share an id, so this covers both.
         .actionBanners(ownActions: [.cancelPlan(plan)]) { dismiss() }
         .navigationTitle("Fill \(plan.position) @ \(displayTime(plan.time))")
@@ -108,16 +114,16 @@ struct AssignPlanView: View {
 
     private func assign() {
         guard let assignee else { return }
-        performThenClose(.assignPlan(plan, to: assignee))
+        performThenClose(.assignPlan(planAsOpened, to: openedOn?.current(assignee) ?? assignee))
     }
 
     private func cancelPlan() {
-        performThenClose(.cancelPlan(plan))
+        performThenClose(.cancelPlan(planAsOpened))
     }
 
     private func performThenClose(_ action: ConsoleAction) {
         Task {
-            if await pagingVM.perform(action) { dismiss() }
+            if await pagingVM.perform(action) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 }

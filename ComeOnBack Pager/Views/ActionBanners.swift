@@ -4,8 +4,9 @@
 //
 //  The one place the outcome of a write is reported: failed (red), accepted but not on the
 //  board yet, and, on the board only, the question a page raises about an unassigned plan
-//  (both orange). Inline rather than alerts, because an alert raised by the board cannot
-//  appear over a full-screen cover and only one can show at a time.
+//  (both orange). Also says when the board itself is old. Inline rather than alerts, because
+//  an alert raised by the board cannot appear over a full-screen cover and only one can show
+//  at a time.
 //
 
 import SwiftUI
@@ -26,6 +27,18 @@ struct ActionBanners: View {
     }
 
     var body: some View {
+        // Ticks because a board grows old without anything being published.
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if let date = pagingVM.outdatedBoardDate {
+                BannerStrip(
+                    color: .pendingOrange, icon: "wifi.exclamationmark",
+                    title: "Board last updated \(BasicTime(fromDate: date)?.stringValue ?? "")",
+                    detail: "Others may have changed it since."
+                ) { EmptyView() }
+                .padding(.horizontal, Spacing.lg)
+                .padding(.top, Spacing.sm)
+            }
+        }
         if !isEmpty {
             VStack(spacing: Spacing.sm) {
                 ForEach(pagingVM.failures.prefix(visibleLimit)) { failure in
@@ -150,7 +163,15 @@ extension ActionFailure {
         case .timePassed(let time):
             return "\(reason) \(time) has passed: check \(action.subject) before doing anything more."
         case .boardChanged:
+            if let change { return "\(reason) \(change). Check before doing anything more." }
             return "\(reason) The board has changed since: check \(action.subject) before doing anything more."
+        case .mayBeUndone:
+            if case .page = action {
+                return "\(reason) If the first try went through, it may have been cancelled since. "
+                    + "Ask \(action.subject). If it's still needed, page again."
+            }
+            return "\(reason) If the first try went through, it may have been undone since. "
+                + "Check \(action.subject). If it's still needed, do it again."
         case .useMessages:
             return reason + (outcomeUnknown
                 ? " Check with \(action.subject) before sending it again from Messages."

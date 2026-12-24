@@ -32,4 +32,11 @@ enum APIConfig {
 
     /// Facility-status poll cadence — matches the web console (`v3StatusStore.ts`).
     static let pollInterval: TimeInterval = 4
+
+    /// A board older than this may hide what another console did: it is labelled as old, and
+    /// checked before anything is sent.
+    static let boardMaxAge: TimeInterval = 10
+
+    /// The system default of 60 leaves the person at the console guessing for a minute.
+    static let requestTimeout: TimeInterval = 10
 }

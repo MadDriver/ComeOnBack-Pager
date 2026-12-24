@@ -76,6 +76,48 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(signOut, "sign-out", at: .large, contains: ["Sign out", "Page failed: CD"])
     }
 
+    func testAnOldBoardSaysSoOverAForm() async throws {
+        var clock = localTime(10, 5)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { clock })
+        await viewModel.refresh()
+        clock = localTime(10, 6)
+        let signOut = SignOutScreen().environmentObject(viewModel)
+        try await assertReadable(signOut, "old-board", at: .large, contains: [
+            "Board last updated 10:05", "Paged 10:10 LC2", "On position LC1",
+        ])
+    }
+
+    // MARK: - The board changing under a screen
+
+    func testAnOpenFormSaysWhatChangedMeanwhile() async throws {
+        let viewModel = PagingViewModel(api: server.makeClient())
+        await viewModel.refresh()
+        let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
+        try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel))
+        server.board = BoardJSON.board(controllers: [BoardJSON.controller("AB", "PAGED_BACK", page: "10:20", for: "LC1")])
+        await viewModel.refresh()
+
+        await viewModel.perform(.page(ab, BeBack(timeString: "10:10", forPosition: "LC2")))
+
+        XCTAssertTrue(server.writes.isEmpty)
+        // The heading is what was entered, not what the board has now.
+        try await assertShown(
+            "form-board-changed", contains: ["AB has since been paged for 10:20 LC1", "Page AB at 10:10 for LC2"],
+            hasDial: true
+        )
+    }
+
+    func testComingBackToTheFrontRefreshesAtOnce() async throws {
+        try await show(board(), for: 0)
+        for _ in 0..<400 where server.boardFetches.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        let first = Date()
+        let before = server.boardFetches.count
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+        for _ in 0..<400 where server.boardFetches.count == before { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertGreaterThan(server.boardFetches.count, before)
+        XCTAssertLessThan(Date().timeIntervalSince(first), APIConfig.pollInterval - 0.5, "That was the poll")
+    }
+
     // MARK: - Helpers
 
     private func board() -> some View {
@@ -86,14 +128,24 @@ final class BoardRenderingTests: XCTestCase {
     private func assertReadable(
         _ view: some View, _ name: String, at size: DynamicTypeSize, contains expected: [String], line: UInt = #line
     ) async throws {
+        try await show(view, at: size)
+        try await assertShown(name, contains: expected, line: line)
+    }
+
+    private func show(_ view: some View, at size: DynamicTypeSize = .large, for seconds: Double = 1.5) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window?.isHidden = true
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
         window.rootViewController = UIHostingController(rootView: view.dynamicTypeSize(size).preferredColorScheme(.dark))
         window.makeKeyAndVisible()
-        try await Task.sleep(nanoseconds: 1_500_000_000)
+        try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
 
+    private func assertShown(
+        _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
+    ) async throws {
+        try await Task.sleep(nanoseconds: 300_000_000)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
@@ -110,6 +162,7 @@ final class BoardRenderingTests: XCTestCase {
         for string in expected {
             XCTAssertTrue(text.contains(string), "\(name): no \(string) in: \(text)", line: line)
         }
+        guard !hasDial else { return } // its ticks read as dots
         // Attached to a word: the menu button is itself three dots.
         XCTAssertNil(text.range(of: #"\w(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
     }

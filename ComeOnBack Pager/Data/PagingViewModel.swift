@@ -49,7 +49,11 @@ final class PagingViewModel: ObservableObject {
     private var oldestUsableFetch = 1
 
     /// Last strong validator; sent as `If-None-Match` so an unchanged tick is a cheap 304.
+    /// The server moves it with every accepted write.
     private var etag: String? = nil
+    /// When the board on screen was asked for, not when it arrived: the iPad may have slept
+    /// in between.
+    @Published private var boardDate: Date? = nil
     /// Set on a terminal condition (410 upgrade / 403 revoked / unrecoverable 401) so
     /// the poll loop stops promptly — the session/lock flip tears this screen down too.
     private var terminated = false
@@ -80,6 +84,7 @@ final class PagingViewModel: ObservableObject {
     func refresh() async -> Bool {
         fetchCount += 1
         let fetch = fetchCount
+        let started = now()
         do {
             let result = try await api.getStatus(etag: etag)
             guard fetch >= oldestUsableFetch else { return newestShownFetch > fetch }
@@ -87,6 +92,7 @@ final class PagingViewModel: ObservableObject {
                 self.facility = facility
                 self.etag = newEtag
             }
+            boardDate = started
             newestShownFetch = fetch
             oldestUsableFetch = fetch + 1
             errorMessage = nil
@@ -102,6 +108,11 @@ final class PagingViewModel: ObservableObject {
             logger.error("status poll failed: \(error)")
             return false
         }
+    }
+
+    /// The time of the board on screen once that is too long ago to rely on.
+    var outdatedBoardDate: Date? {
+        boardDate.flatMap { now().timeIntervalSince($0) > APIConfig.boardMaxAge ? $0 : nil }
     }
 
     // MARK: - Derived board lists
@@ -266,7 +277,11 @@ final class PagingViewModel: ObservableObject {
     func perform(_ action: ConsoleAction) async -> Bool {
         let earlier = failures.first { $0.id == action.id }
         let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
-        return await run(action, deadline: action.clockTime?.nearestDate(to: now()), checkingBoardFirst: inDoubt)
+        return await run(
+            action, deadline: action.clockTime?.nearestDate(to: now()),
+            // A form can have been open while the board changed underneath it.
+            checkingBoardFirst: inDoubt || outdatedBoardDate != nil || standing(of: action) != .unchanged
+        )
     }
 
     /// Send a failed write again, but only if the board, fetched afresh, shows that it is
@@ -282,7 +297,11 @@ final class PagingViewModel: ObservableObject {
         if let deadline = failure.deadline, let time = failure.action.clockTime, now() >= deadline {
             return .timePassed(time.stringValue)
         }
+        if failure.code == "plan_exists" { return .boardChanged } // refused again without overwriting
         if let facility, failure.action.standing(on: facility) == .changed { return .boardChanged }
+        if let version = failure.onlyAtVersion, version != etag {
+            return failure.outcomeUnknown ? .mayBeUndone : .boardChanged
+        }
         return .retry
     }
 
@@ -313,6 +332,7 @@ final class PagingViewModel: ObservableObject {
         if checkingBoardFirst, let blocked = await reasonNotToSend(action, deadline: deadline, isRetry: isRetry) {
             return blocked == .alreadyDone
         }
+        let version = etag
         do {
             try await send(action)
             boardIsBehind()
@@ -322,13 +342,15 @@ final class PagingViewModel: ObservableObject {
             boardIsBehind()
             logger.error("\(action.failureTitle): \(error)")
             let apiError = error as? APIError
+            let outcomeUnknown = apiError?.outcomeUnknown ?? true
             record(ActionFailure(
                 action: action,
                 reason: apiError?.userMessage ?? "Something went wrong.",
                 code: apiError?.code,
-                outcomeUnknown: apiError?.outcomeUnknown ?? true,
+                outcomeUnknown: outcomeUnknown,
                 date: now(),
-                deadline: deadline
+                deadline: deadline,
+                onlyAtVersion: outcomeUnknown ? version : nil
             ))
             if apiError?.isTerminal == true { return false }
             // The server's state decides, not the lost or refused reply.
@@ -339,17 +361,24 @@ final class PagingViewModel: ObservableObject {
 
     private enum Blocked { case alreadyDone, notSent }
 
-    /// Fetch the board before repeating something whose outcome is in doubt. Nil when it is
-    /// still wanted and has not happened.
+    /// Fetch the board before repeating something whose outcome is in doubt, or before acting
+    /// on an old board or from a form opened on one. Nil when it is still wanted and has not happened.
     private func reasonNotToSend(_ action: ConsoleAction, deadline: Date?, isRetry: Bool) async -> Blocked? {
+        let earlier = failure(for: action)
+        let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
+        let version = earlier?.onlyAtVersion ?? etag
+        // Sending again after the banner said to check is a decision, not a repeat.
+        let wasTold = earlier.map { advice(for: $0) != .retry } ?? false
         guard await refresh() else {
-            let earlier = failure(for: action)
             record(ActionFailure(
                 action: action,
-                reason: "Still no answer from the server, so nothing was sent now. An earlier try may have gone through.",
-                outcomeUnknown: true,
+                reason: inDoubt
+                    ? "Still no answer from the server, so nothing was sent now. An earlier try may have gone through."
+                    : "No answer from the server, so nothing was sent.",
+                outcomeUnknown: inDoubt,
                 date: earlier?.date ?? now(),
-                deadline: deadline
+                deadline: deadline,
+                onlyAtVersion: inDoubt ? version : nil
             ))
             return .notSent
         }
@@ -360,10 +389,18 @@ final class PagingViewModel: ObservableObject {
         case .changed:
             record(ActionFailure(
                 action: action, reason: "Nothing was sent.", outcomeUnknown: false,
-                date: now(), deadline: deadline, boardFetchedSince: true
+                date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true,
+                change: facility.flatMap { action.change(on: $0) }
             ))
             return .notSent
         case .unchanged:
+            if earlier?.outcomeUnknown == true, !wasTold, version != etag {
+                record(ActionFailure(
+                    action: action, reason: "Nothing was sent now.", outcomeUnknown: true,
+                    date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true
+                ))
+                return .notSent
+            }
             // The person can still send a late page on purpose from its own screen.
             if isRetry, let deadline, now() >= deadline { return .notSent }
             return nil
@@ -436,7 +473,12 @@ final class PagingViewModel: ObservableObject {
         case .cancelPage(.team(let unit)):
             try await api.cancelTeamPage(id: unit.id)
         case .acknowledge(let controller):
-            try await api.ackBeBack(initials: controller.initials)
+            guard let shown = controller.beBack else {
+                throw APIError.notFound(message: "There was no page to acknowledge.")
+            }
+            try await api.ackBeBack(
+                initials: controller.initials, time: shown.stringValue, forPosition: shown.forPosition
+            )
         case .moveOnPosition(.controller(let controller), let position):
             try await api.moveOnPosition(initials: controller.initials, position: position)
         case .moveOnPosition(.team(let unit), let position):

@@ -58,7 +58,13 @@ struct PagingView: View {
     @State var selectedBeBackMinutes: String?
     @State var timePicker: TimeASAPPicker = .normal
 
+    /// The board when this opened, or when an attempt was last answered. What is sent carries
+    /// the people as they were then, so a change made meanwhile is noticed.
+    @State private var openedOn: Facility?
+
     var target: PageTarget
+
+    private var targetAsOpened: PageTarget { openedOn?.current(target) ?? target }
 
     /// The controller whose state drives the picker — the OJTI for a team (both members
     /// share the be-back / status).
@@ -109,6 +115,7 @@ struct PagingView: View {
         }
         .frame(maxHeight: .infinity)
         .padding()
+        .onAppear { openedOn = openedOn ?? pagingVM.facility }
         .actionBanners(ownActions: ownActions) { dismiss() }
         .navigationBarBackButtonHidden()
         .toolbar {
@@ -215,7 +222,7 @@ struct PagingView: View {
     private var teamSecondaryActions: some View {
         HStack(spacing: Spacing.xl) {
             Button {
-                performThenClose(.moveOnPosition(target, position: beBackPosition))
+                performThenClose(.moveOnPosition(targetAsOpened, position: beBackPosition))
             } label: {
                 Label("Move on position", systemImage: "arrowshape.left")
             }
@@ -244,7 +251,7 @@ struct PagingView: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
             Button {
-                performThenClose(.moveOffPosition(target))
+                performThenClose(.moveOffPosition(targetAsOpened))
             } label: {
                 Text("Move off position")
                     .font(.title3.bold())
@@ -350,7 +357,7 @@ extension PagingView {
     }
 
     func cancelPage() {
-        performThenClose(.cancelPage(target))
+        performThenClose(.cancelPage(targetAsOpened))
     }
 
     func pageBack() {
@@ -359,18 +366,18 @@ extension PagingView {
             return
         }
 
-        performThenClose(.page(target, BeBack(timeString: beBackTime, forPosition: beBackPosition)))
+        performThenClose(.page(targetAsOpened, BeBack(timeString: beBackTime, forPosition: beBackPosition)))
     }
 
     private func split() {
-        guard case .team(let unit) = target else { return }
+        guard case .team(let unit) = targetAsOpened else { return }
         performThenClose(.splitTeam(unit))
     }
 
     /// Run a write and close the screen only if it went through.
     private func performThenClose(_ action: ConsoleAction) {
         Task {
-            if await pagingVM.perform(action) { dismiss() }
+            if await pagingVM.perform(action) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 }

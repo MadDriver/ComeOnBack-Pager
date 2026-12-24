@@ -86,6 +86,9 @@ struct HomeScreen: View {
             // this screen is torn down (logout / revoke).
             await pagingVM.poll()
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await pagingVM.refresh() } // the poll may still be sleeping
+        }
         .refreshable {
             await pagingVM.refresh()
         }

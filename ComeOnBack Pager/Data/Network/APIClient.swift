@@ -137,10 +137,16 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "controllers/\(pathSafe(initials))/position", method: "DELETE")
     }
 
-    /// `POST /controllers/{initials}/beback/acknowledge` — acknowledge on behalf of an
-    /// unregistered controller (M0 console route).
-    func ackBeBack(initials: String) async throws {
-        _ = try await send(path: "controllers/\(pathSafe(initials))/beback/acknowledge", method: "POST")
+    /// `POST /controllers/{initials}/beback/acknowledge {time, forPosition?}` — acknowledge
+    /// on behalf of an unregistered controller (M0 console route). The body is the page that
+    /// was on screen: 409 `recall_changed` if its time is no longer the current one. Older
+    /// servers ignore the body.
+    func ackBeBack(initials: String, time: String, forPosition: String?) async throws {
+        var body: [String: Any] = ["time": time]
+        if let forPosition { body["forPosition"] = forPosition }
+        _ = try await send(
+            path: "controllers/\(pathSafe(initials))/beback/acknowledge", method: "POST", body: body
+        )
     }
 
     // MARK: - R2 console surface: canned messages
@@ -361,6 +367,7 @@ final class APIClient: @unchecked Sendable {
         let url = URL(string: path.isEmpty ? base : "\(base)/\(path)")!
         var request = URLRequest(url: url)
         request.httpMethod = method
+        request.timeoutInterval = APIConfig.requestTimeout
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (field, value) in extraHeaders {
