@@ -158,7 +158,7 @@ struct PagingView: View {
                 .frame(maxWidth: .infinity)
             } // HStack
 
-            pageButton
+            pageButtons
 
             if isTeam {
                 teamSecondaryActions
@@ -190,16 +190,36 @@ struct PagingView: View {
                 clockBeBackMinutes = lead.beBack?.atTime?.minutes
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if lead.status == .PAGED_BACK {
-                Button(role: .destructive, action: cancelPage) {
-                    Label("Cancel page", systemImage: "trash")
-                }
-                .buttonStyle(.bordered)
-                .disabled(pageInFlight)
-                .padding()
+    }
+
+    /// Well apart, because a tap meant for "Page" must not cancel. Below each other when the
+    /// row is too narrow for the text size.
+    private var pageButtons: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.xl) {
+                cancelButton
+                pageButton.frame(minWidth: 200)
+            }
+            VStack(spacing: Spacing.xl) {
+                pageButton
+                cancelButton
             }
         }
+    }
+
+    /// Keeps its place when there is no page to cancel: another console may page them while
+    /// this is open, and "Page" must not move from under a finger to make room.
+    private var cancelButton: some View {
+        let isPaged = lead.status == .PAGED_BACK
+        return Button(role: .destructive, action: cancelPage) {
+            Label("Cancel page", systemImage: "trash")
+                .frame(minHeight: 56)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .disabled(pageInFlight || !isPaged)
+        .opacity(isPaged ? 1 : 0)
+        .accessibilityHidden(!isPaged)
     }
 
     private var pageButton: some View {

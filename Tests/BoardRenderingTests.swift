@@ -21,7 +21,7 @@ final class BoardRenderingTests: XCTestCase {
     private let now = localTime(10, 5)
 
     private let boardText = [
-        "10:10", "10:20", "10:30", "WM", "HD", "MW", "GH", "Alexandria", "Kensington", "Messages", "Teams", "Sign out",
+        "10:05", "10:10", "10:20", "10:30", "WM", "HD", "MW", "GH", "Alexandria", "Kensington", "Messages", "Teams", "Sign out",
     ]
 
     override func setUp() async throws {
@@ -111,6 +111,64 @@ final class BoardRenderingTests: XCTestCase {
         )
     }
 
+    // MARK: - The page form's buttons
+
+    func testCancelPageIsClearOfTheOtherButtonsAndPageStaysInPlace() async throws {
+        let paged = server.board
+        let notPaged = BoardJSON.board(
+            controllers: ["AB", "WM", "HD"].map { BoardJSON.controller($0, "AVAILABLE") }, teams: [BoardJSON.team(3, "WM", "HD")]
+        )
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        await viewModel.refresh()
+        let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+        let team = try XCTUnwrap(viewModel.teamUnits.first { $0.id == 3 })
+        for (who, target) in [("one", PageTarget.controller(ab)), ("team", .team(team))] {
+            for (how, width, size) in [
+                ("default", 1024, DynamicTypeSize.large), ("largest-text", 1024, .accessibility5),
+                ("half-width", 512, .large), ("half-width-largest-text", 512, .accessibility5),
+            ] {
+                let name = "form-\(who)-\(how)"
+                server.board = paged
+                await viewModel.refresh()
+                try await show(LiveForm(opened: target).environmentObject(viewModel), at: size, width: CGFloat(width))
+                let image = try await settledPicture()
+                attach(image, name)
+                let buttons = try PictureButtons(try XCTUnwrap(image.cgImage), size: window.bounds.size)
+                guard let page = buttons.frame(where: { $0 == "Page" }),
+                      let cancel = buttons.frame(where: { $0.contains("Cancel page") })
+                else {
+                    XCTFail("\(name): not both buttons in: \(buttons.text)")
+                    continue
+                }
+                let others = ["Page": page].merging(
+                    ["Move on position", "Split team"].compactMap { words in
+                        buttons.frame(where: { $0.contains(words) }).map { (words, $0) }
+                    }, uniquingKeysWith: { first, _ in first }
+                )
+                // At half the width the largest text does not leave room for a team's words.
+                if who == "team", how != "half-width-largest-text" { XCTAssertEqual(others.count, 3, "\(name): \(buttons.text)") }
+                for (words, other) in others {
+                    let gap = max(
+                        other.minX - cancel.maxX, cancel.minX - other.maxX, other.minY - cancel.maxY, cancel.minY - other.maxY
+                    )
+                    XCTAssertGreaterThanOrEqual(gap, 16, "\(name): \(words) \(other), Cancel page \(cancel)")
+                    XCTAssertGreaterThanOrEqual(other.height, 44, "\(name): \(words) is not a whole button")
+                }
+                XCTAssertGreaterThanOrEqual(page.height, 56, "\(name): Page is not the whole button")
+                XCTAssertGreaterThanOrEqual(cancel.height, 44, "\(name): too low to tap safely")
+
+                // Another console's change, in the order that leaves a time chosen and "Page" enabled.
+                server.board = notPaged
+                await viewModel.refresh()
+                let without = try await settledPicture()
+                attach(without, "\(name)-no-page")
+                let left = try PictureButtons(try XCTUnwrap(without.cgImage), size: window.bounds.size)
+                XCTAssertFalse(left.text.contains("Cancel"), "\(name): nothing to cancel in: \(left.text)")
+                XCTAssertEqual(left.frame(where: { $0 == "Page" }), page, "\(name): Page moved")
+            }
+        }
+    }
+
     func testComingBackToTheFrontRefreshesAtOnce() async throws {
         try await show(board())
         for _ in 0..<400 where server.boardFetches.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
@@ -180,11 +238,11 @@ final class BoardRenderingTests: XCTestCase {
         try await assertShown(name, contains: expected, line: line)
     }
 
-    private func show(_ view: some View, at size: DynamicTypeSize = .large) async throws {
+    private func show(_ view: some View, at size: DynamicTypeSize = .large, width: CGFloat = 1024) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window?.isHidden = true
         window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        window.frame = CGRect(x: 0, y: 0, width: width, height: 768)
         window.rootViewController = UIHostingController(rootView: view.dynamicTypeSize(size).preferredColorScheme(.dark))
         window.makeKeyAndVisible()
     }
@@ -193,11 +251,15 @@ final class BoardRenderingTests: XCTestCase {
         _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
     ) async throws {
         let (image, text) = try await read(until: expected)
+        attach(image, name)
+        check(text, name, contains: expected, hasDial: hasDial, line: line)
+    }
+
+    private func attach(_ image: UIImage, _ name: String) {
         let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        check(text, name, contains: expected, hasDial: hasDial, line: line)
     }
 
     private func check(
@@ -270,6 +332,16 @@ final class BoardRenderingTests: XCTestCase {
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
+    }
+}
+
+/// The page form as the board shows it: every refresh hands it the person or team as they are now.
+private struct LiveForm: View {
+    @EnvironmentObject private var viewModel: PagingViewModel
+    let opened: PageTarget
+
+    var body: some View {
+        NavigationStack { PagingView(target: viewModel.facility?.current(opened) ?? opened) }
     }
 }
 
