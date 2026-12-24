@@ -177,6 +177,88 @@ final class ConsoleFlowTests: XCTestCase {
         XCTAssertEqual(server.writes.count, 1)
     }
 
+    /// Nothing gets through, neither boards nor pages, as with the Wi-Fi gone.
+    func testPagingWithoutAConnection() throws {
+        serverHas(available, version: 1)
+        app.launch()
+        openForm()
+        choose("ASAP")
+        server.board = .offline
+        server.write = .offline
+        expectText(containing: "Board last updated")
+        app.buttons["Page"].tap()
+        expectText(containing: "so nothing was sent")
+        XCTAssertEqual(server.writes.map(\.line), [])
+        app.buttons["Close"].tap()
+
+        serverHas(available, version: 1)
+        serverWillPage("ASAP", for: nil, version: 2)
+        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 15))
+        expectNothingMoreIsSent()
+        app.buttons["Retry"].tap()
+        waitForRow(toShow: ["ASAP"])
+        wait("the notice to go") { !app.buttons["Dismiss"].exists }
+        expectNothingMoreIsSent()
+        XCTAssertEqual(server.writes.map(\.line), ["POST controllers/AB/beback"])
+    }
+
+    /// Suspended by iPadOS for two minutes with the form open. It never does that to an app that
+    /// a test started, so the Mac has to: it waits for the step below in the log and is told the
+    /// app by COB_APP_ID. Real iPads only.
+    func testPagingAfterRealSuspensionSendsNothing() throws {
+        guard let id = ProcessInfo.processInfo.environment["COB_APP_ID"] else {
+            throw XCTSkip("Needs a Mac that starts the app")
+        }
+        serverHas(available, version: 1)
+        app = XCUIApplication(bundleIdentifier: id)
+        app.terminate()
+        XCTContext.runActivity(named: "MAC: start the app with \(local.url.absoluteString) \(stubAccessToken)") { _ in }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "The Mac did not start the app")
+        openForm()
+        choose("ASAP")
+
+        XCUIDevice.shared.press(.home)
+        wait("iPadOS to suspend the app", timeout: 60) { app.state == .runningBackgroundSuspended }
+        let asked = server.boardFetches.count
+        pause(120)
+        XCTAssertEqual(app.state, .runningBackgroundSuspended)
+        XCTAssertEqual(server.boardFetches.count, asked, "Asked for the board while suspended")
+        serverHas(paged("10:10", for: "LC1", minute: 1), version: 2)
+        let held = DispatchSemaphore(value: 0)
+        server.boardGate = held
+
+        app.activate()
+        app.buttons["Page"].tap()
+        pause(2)
+        XCTAssertEqual(server.writes.map(\.line), [], "Sent from an old board")
+        server.boardGate = nil
+        for _ in 0..<20 { held.signal() }
+        expectText(containing: "Nothing was sent. AB has since been paged for 10:10 LC1.")
+        expectNothingMoreIsSent()
+        XCTAssertEqual(server.writes.map(\.line), [])
+    }
+
+    /// More people than fit on the screen: the last one can be reached and paged.
+    func testLargestTextReachesEveryone() throws {
+        let people = (0..<9).map { BoardJSON.controller("Z\($0)", "AVAILABLE", minute: $0, name: "Person \($0)") }
+        server.board = BoardJSON.board(controllers: people, version: 1)
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(app.staticTexts["Z0"].waitForExistence(timeout: 20))
+        for name in ["Messages", "Teams", "Plan", "Sign out", "Sign in"] {
+            XCTAssertTrue(app.buttons[name].isHittable, "\(name) can't be tapped")
+        }
+        let last = app.staticTexts["Z8"]
+        // On the list itself: a swipe across the middle of the app misses it.
+        for _ in 0..<6 where !last.exists || !last.isHittable { list.swipeUp(); pause(1) }
+        XCTAssertTrue(last.exists && last.isHittable, "The last person can't be reached")
+        last.tap()
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10))
+        choose("ASAP")
+        XCTAssertTrue(app.buttons["Page"].isHittable, "Page can't be tapped")
+    }
+
     // MARK: - The server
 
     private func paged(_ time: String, for position: String?, minute: Int) -> String {
