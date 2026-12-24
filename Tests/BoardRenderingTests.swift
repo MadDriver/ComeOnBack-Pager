@@ -42,6 +42,7 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        restoreIPadZone()
         window?.isHidden = true
         window = nil
     }
@@ -88,6 +89,95 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(signOut, "old-board", at: .large, contains: [
             "Board last updated 10:05", "Paged 10:10 LC2", "On position LC1",
         ])
+    }
+
+    // MARK: - An iPad in another time zone
+
+    /// 10:05 in Denver, 11:05 in Chicago.
+    private let inDenver = moment("2026-01-15T10:05:00-07:00")
+
+    private func boardInDenver(withFields: Bool = true) -> StubResponse {
+        func due(_ minute: Int) -> String? { withFields ? "2026-01-15T17:\(minute):00Z" : nil }
+        return BoardJSON.board(
+            controllers: [
+                BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", dueAt: due(10), for: "LC2", name: "Alexandria Bartholomew-Kensington"),
+                BoardJSON.controller("CD", "AVAILABLE", name: "Chris Dunn"),
+                BoardJSON.controller("WM", "PAGED_BACK", page: "10:20", dueAt: due(20), for: "LC1"),
+                BoardJSON.controller("HD", "PAGED_BACK", page: "10:20", dueAt: due(20), for: "LC1"),
+                BoardJSON.controller("OP", "ON_POSITION", on: "LC1", name: "Olivia Parker"),
+            ],
+            teams: [BoardJSON.team(3, "WM", "HD")], plans: [BoardJSON.plan(7, "LC2", "10:30")],
+            timeZone: withFields ? "America/Denver" : nil
+        )
+    }
+
+    func testTheFacilitysTimeIsLargeAndTheIPadsOwnSmallBelow() async throws {
+        setIPadZone("America/Chicago")
+        server.board = boardInDenver()
+        let both = ["10:05", "11:05", "10:10", "11:10", "10:20", "11:20", "10:30", "11:30", "on this iPad", "Sign out"]
+        try await assertReadable(board(at: inDenver), "zone-board", at: .large, contains: both)
+        try await assertReadable(board(at: inDenver), "zone-board-accessibility5", at: .accessibility5,
+                                 contains: ["10:05", "11:05", "10:10", "11:10"])
+
+        var clock = inDenver
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { clock })
+        await viewModel.refresh()
+        let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
+        try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel))
+        try await assertShown("zone-form", contains: ["Page AB at 10:10 for LC2", "11:10 on this iPad"], hasDial: true)
+
+        server.write = .error(409, code: "not_signed_in", message: "AB is not signed in.")
+        await viewModel.perform(.cancelPage(ab))
+        clock += 60
+        let signOut = SignOutScreen().environmentObject(viewModel)
+        try await assertReadable(signOut, "zone-banners", at: .large, contains: [
+            "Board last updated 10:05", "11:05 on this iPad", "10:05 AM (11:05 AM on this iPad)",
+        ])
+    }
+
+    /// Its hand, and the numbers it hides because they are too close to now.
+    func testTheDialIsTheFacilitysAlsoWhereMinutesDiffer() async throws {
+        func dial(_ clock: FacilityClock) async throws -> Data {
+            try await show(ClockView(now: { [inDenver] in inDenver }, clock: clock).frame(width: 360, height: 360))
+            return pixels(of: try await settledPicture())
+        }
+        setIPadZone("America/Denver")
+        let atHome = try await dial(FacilityClock(zone: "America/Denver"))
+        setIPadZone("Asia/Kathmandu") // 22:50 there
+        let abroad = try await dial(FacilityClock(zone: "America/Denver")), itsOwn = try await dial(FacilityClock())
+        XCTAssertTrue(abroad == atHome)
+        XCTAssertFalse(itsOwn == atHome, "This would not show a wrong clock")
+
+        server.board = boardInDenver()
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [inDenver] in inDenver })
+        await viewModel.refresh()
+        try await show(PlanView().environmentObject(viewModel))
+        attach(try await settledPicture(), "zone-plan")
+    }
+
+    func testAtTheFacilityNothingLooksDifferent() async throws {
+        // Phoenix has the same time in winter.
+        for iPad in ["America/Denver", "America/Phoenix"] {
+            setIPadZone(iPad)
+            for size in [DynamicTypeSize.large, .accessibility5] {
+                var pictures: [Data] = []
+                for withFields in [false, true] {
+                    server.board = boardInDenver(withFields: withFields)
+                    try await show(board(at: inDenver), at: size)
+                    let onBoard = try await read(until: ["10:10", "10:05"])
+                    XCTAssertFalse(onBoard.text.contains("on this"), onBoard.text)
+
+                    let viewModel = PagingViewModel(api: server.makeClient(), now: { [inDenver] in inDenver })
+                    await viewModel.refresh()
+                    let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
+                    try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel), at: size)
+                    let form = try await settledPicture()
+                    try await show(PlanView().environmentObject(viewModel), at: size)
+                    pictures += [pixels(of: onBoard.image), pixels(of: form), pixels(of: try await settledPicture())]
+                }
+                XCTAssertTrue(Array(pictures[0..<3]) == Array(pictures[3..<6]), "\(iPad), \(size)")
+            }
+        }
     }
 
     // MARK: - The board changing under a screen
@@ -226,8 +316,8 @@ final class BoardRenderingTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func board() -> some View {
-        HomeScreen(api: server.makeClient(), now: { [now] in now })
+    private func board(at date: Date? = nil) -> some View {
+        HomeScreen(api: server.makeClient(), now: { [now = date ?? now] in now })
             .environmentObject(SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore())))
     }
 

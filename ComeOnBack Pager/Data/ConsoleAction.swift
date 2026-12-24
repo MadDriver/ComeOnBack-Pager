@@ -23,7 +23,8 @@ enum ConsoleAction: Hashable {
     case pairTeam(ojti: Controller, trainee: Controller)
     case splitTeam(TeamUnit)
     /// `existing` is the plan the board showed for the position, if any.
-    case createPlan(position: String, time: String, existing: PlannedPosition?, overwrite: Bool, attempt: UUID)
+    /// `at` is the moment `time` was picked for.
+    case createPlan(position: String, time: String, at: Date? = nil, existing: PlannedPosition?, overwrite: Bool, attempt: UUID)
     /// Fill a planned position, which also pages the assignee.
     case assignPlan(PlannedPosition, to: PageTarget)
     /// Link a page that was already sent to the plan it matches (§9.2).
@@ -42,7 +43,7 @@ enum ConsoleAction: Hashable {
         case .moveOnPosition(let target, _), .moveOffPosition(let target):
             return "move-\(target.key)"
         case .signIn(_, let attempt), .signOut(_, let attempt), .sendMessage(_, _, let attempt),
-             .createPlan(_, _, _, _, let attempt):
+             .createPlan(_, _, _, _, _, let attempt):
             return "form-\(attempt)"
         case .pairTeam(let ojti, let trainee):
             return "pair-\(ojti.initials)-\(trainee.initials)"
@@ -79,7 +80,7 @@ enum ConsoleAction: Hashable {
             return "\(ojti.initials) + \(trainee.initials)"
         case .splitTeam(let unit):
             return unit.label
-        case .createPlan(let position, _, _, _, _):
+        case .createPlan(let position, _, _, _, _, _):
             return "the \(position) plan"
         case .cancelPlan(let plan):
             return "the \(plan.position) plan"
@@ -92,8 +93,17 @@ enum ConsoleAction: Hashable {
         switch self {
         case .page(_, let beBack): return beBack.atTime
         case .assignPlan(let plan, _): return try? BasicTime(plan.time)
-        case .createPlan(_, let time, _, _, _): return try? BasicTime(time)
+        case .createPlan(_, let time, _, _, _, _): return try? BasicTime(time)
         default: return nil
+        }
+    }
+
+    /// When `clockTime` passes.
+    func deadline(on clock: FacilityClock, now: Date) -> Date? {
+        switch self {
+        case .page(_, let beBack): return clock.moment(of: beBack.stringValue, dueAt: beBack.dueAt, near: now)
+        case .createPlan(_, let time, let at, _, _, _): return clock.moment(of: time, dueAt: at, near: now)
+        default: return clockTime.map { clock.moment(of: $0, near: now) }
         }
     }
 
@@ -122,7 +132,7 @@ enum ConsoleAction: Hashable {
                 + (beBack.forPosition.map { " for \($0)" } ?? "")
         case .moveOnPosition(let target, let position):
             return target.label + (position.map { " to \($0)" } ?? "")
-        case .createPlan(let position, let time, _, _, _):
+        case .createPlan(let position, let time, _, _, _, _):
             return "\(position) \(Self.timePhrase(time))"
         case .assignPlan(let plan, let target):
             return "\(target.label) \(Self.timePhrase(plan.time)) for \(plan.position)"

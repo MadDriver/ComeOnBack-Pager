@@ -10,8 +10,8 @@ struct BeBack: Identifiable, Hashable {
     var sentinel: String?
     var forPosition: String?
     var acknowledged: Bool
-    /// Today's date at `atTime` (HH:MM only); nil for a sentinel.
-    var date: Date?
+    /// The moment `atTime` means. Nil for a sentinel, and if the server doesn't say.
+    var dueAt: Date?
     /// Training-team context, stamped on a paged-back team member's be-back
     /// (contract §6). Decoded for R1; the board renders it in R2.
     var training: Bool?
@@ -23,6 +23,7 @@ struct BeBack: Identifiable, Hashable {
     /// crashes on an unfamiliar time.
     init(
         timeString: String,
+        dueAt: Date? = nil,
         forPosition: String? = nil,
         acknowledged: Bool = false,
         training: Bool? = nil,
@@ -38,11 +39,11 @@ struct BeBack: Identifiable, Hashable {
         if let basicTime = try? BasicTime(timeString) {
             self.atTime = basicTime
             self.sentinel = nil
-            self.date = Date().from(hours: basicTime.hours, minutes: basicTime.minutes)
+            self.dueAt = dueAt
         } else {
             self.atTime = nil
             self.sentinel = timeString
-            self.date = nil
+            self.dueAt = nil
         }
     }
 
@@ -56,13 +57,13 @@ struct BeBack: Identifiable, Hashable {
     var asap: Bool { sentinel == "ASAP" }
 }
 
-// Content equality (the stored `id` is a fresh UUID per decode and `date` is derived
-// from `atTime`; both are excluded so an unchanged be-back compares equal across the
-// 4s refetch and SwiftUI can skip untouched rows).
+// Content equality (the stored `id` is a fresh UUID per decode, so it is excluded: an
+// unchanged be-back compares equal across the 4s refetch and SwiftUI can skip untouched rows).
 extension BeBack {
     static func == (lhs: BeBack, rhs: BeBack) -> Bool {
         lhs.atTime == rhs.atTime
             && lhs.sentinel == rhs.sentinel
+            && lhs.dueAt == rhs.dueAt
             && lhs.forPosition == rhs.forPosition
             && lhs.acknowledged == rhs.acknowledged
             && lhs.training == rhs.training
@@ -73,6 +74,7 @@ extension BeBack {
     func hash(into hasher: inout Hasher) {
         hasher.combine(atTime)
         hasher.combine(sentinel)
+        hasher.combine(dueAt)
         hasher.combine(forPosition)
         hasher.combine(acknowledged)
         hasher.combine(training)
@@ -90,6 +92,7 @@ extension BeBack: CustomStringConvertible {
 
 extension BeBack: Decodable {
     enum CodingKeys: String, CodingKey {
+        case dueAt
         case forPosition
         case acknowledged
         case training
@@ -111,6 +114,7 @@ extension BeBack: Decodable {
         let partner = try? v.decode(String.self, forKey: .partnerInitials)
         self.init(
             timeString: timeString,
+            dueAt: ISO8601Time.date(from: try? v.decode(String.self, forKey: .dueAt)),
             forPosition: position,
             acknowledged: ack,
             training: training,

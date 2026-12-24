@@ -11,6 +11,8 @@
 import SwiftUI
 
 struct TeamCellView: View {
+    @EnvironmentObject var pagingVM: PagingViewModel
+
     var unit: TeamUnit
     /// The planned position this team's be-back fills, if any.
     var plan: PlannedPosition? = nil
@@ -23,9 +25,10 @@ struct TeamCellView: View {
                 .controllerColumn()
 
             ZStack {
-                if let beBack = unit.beBack { Text(displayTime(beBack.stringValue)) }
+                if let beBack = unit.beBack {
+                    RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack))
+                }
             }
-            .font(.title3.weight(.semibold).monospacedDigit())
             .frame(width: BoardColumns.time)
 
             ZStack {
@@ -51,6 +54,7 @@ struct TeamCellView: View {
     }
 }
 
+#if DEBUG
 struct TeamCellView_Previews: PreviewProvider {
     static var previews: some View {
         List {
@@ -60,5 +64,7 @@ struct TeamCellView_Previews: PreviewProvider {
                 trainee: Controller.mock_data[1]
             ))
         }
+        .environmentObject(PagingViewModel.preview)
     }
 }
+#endif
