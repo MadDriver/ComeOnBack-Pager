@@ -54,10 +54,18 @@ jobs:
 
       # The .xcodeproj is generated — fastlane lanes regenerate too, but the unsigned
       # fallback path below uses raw xcodebuild and needs the project to exist.
+      # The same version as ci.yml. On the PATH because the fastlane lanes call it by name.
       - name: Generate the Xcode project
+        env:
+          XCODEGEN_VERSION: 2.49.1
+          XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
         run: |
-          brew install xcodegen
-          xcodegen generate
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Set up Ruby + bundler
         uses: ruby/setup-ruby@v1

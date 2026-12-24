@@ -21,7 +21,7 @@ final class BoardRenderingTests: XCTestCase {
     private let now = localTime(10, 5)
 
     private let boardText = [
-        "10:10", "10:20", "10:30", "WM", "HD", "MW", "GH", "Alexandria", "Kensington", "Messages", "Teams", "Sign out",
+        "10:05", "10:10", "10:20", "10:30", "WM", "HD", "MW", "GH", "Alexandria", "Kensington", "Messages", "Teams", "Sign out",
     ]
 
     override func setUp() async throws {
