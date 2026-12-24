@@ -94,6 +94,7 @@ final class BoardRenderingTests: XCTestCase {
         await viewModel.refresh()
         let ab = PageTarget.controller(try XCTUnwrap(viewModel.getController(withInitials: "AB")))
         try await show(NavigationStack { PagingView(target: ab) }.environmentObject(viewModel))
+        _ = try await settledPicture()
         server.board = BoardJSON.board(controllers: [BoardJSON.controller("AB", "PAGED_BACK", page: "10:20", for: "LC1")])
         await viewModel.refresh()
 
@@ -108,7 +109,7 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     func testComingBackToTheFrontRefreshesAtOnce() async throws {
-        try await show(board(), for: 0)
+        try await show(board())
         for _ in 0..<400 where server.boardFetches.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
         let first = Date()
         let before = server.boardFetches.count
@@ -132,38 +133,67 @@ final class BoardRenderingTests: XCTestCase {
         try await assertShown(name, contains: expected, line: line)
     }
 
-    private func show(_ view: some View, at size: DynamicTypeSize = .large, for seconds: Double = 1.5) async throws {
+    private func show(_ view: some View, at size: DynamicTypeSize = .large) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         window?.isHidden = true
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
         window.rootViewController = UIHostingController(rootView: view.dynamicTypeSize(size).preferredColorScheme(.dark))
         window.makeKeyAndVisible()
-        try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
     private func assertShown(
         _ name: String, contains expected: [String], hasDial: Bool = false, line: UInt = #line
     ) async throws {
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        // A board still loading looks settled too, so look again until the words are there.
+        let deadline = Date().addingTimeInterval(5)
+        var image = try await settledPicture()
+        var text = try recognizedText(in: image)
+        while !expected.allSatisfy(text.contains), Date() < deadline {
+            image = try await settledPicture()
+            text = try recognizedText(in: image)
         }
         let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
-        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
         for string in expected {
             XCTAssertTrue(text.contains(string), "\(name): no \(string) in: \(text)", line: line)
         }
         guard !hasDial else { return } // its ticks read as dots
         // Attached to a word: the menu button is itself three dots.
         XCTAssertNil(text.range(of: #"\w(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
+    }
+
+    /// The window once it has stopped changing, or after two seconds.
+    private func settledPicture() async throws -> UIImage {
+        let deadline = Date().addingTimeInterval(2)
+        var picture = draw(), pixels = self.pixels(of: picture), unchanged = 0
+        while unchanged < 2, Date() < deadline {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let next = draw(), nextPixels = self.pixels(of: next)
+            unchanged = nextPixels == pixels ? unchanged + 1 : 0
+            (picture, pixels) = (next, nextPixels)
+        }
+        return picture
+    }
+
+    private func draw() -> UIImage {
+        UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+    }
+
+    private func pixels(of image: UIImage) -> Data? {
+        image.cgImage?.dataProvider?.data as Data?
+    }
+
+    private func recognizedText(in image: UIImage) throws -> String {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
     }
 }
