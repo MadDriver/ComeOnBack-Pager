@@ -207,17 +207,19 @@ struct PagingView: View {
         }
     }
 
-    @ViewBuilder
+    /// Keeps its place when there is no page to cancel: another console may page them while
+    /// this is open, and "Page" must not move from under a finger to make room.
     private var cancelButton: some View {
-        if lead.status == .PAGED_BACK {
-            Button(role: .destructive, action: cancelPage) {
-                Label("Cancel page", systemImage: "trash")
-                    .frame(minHeight: 56)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .disabled(pageInFlight)
+        let isPaged = lead.status == .PAGED_BACK
+        return Button(role: .destructive, action: cancelPage) {
+            Label("Cancel page", systemImage: "trash")
+                .frame(minHeight: 56)
         }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .disabled(pageInFlight || !isPaged)
+        .opacity(isPaged ? 1 : 0)
+        .accessibilityHidden(!isPaged)
     }
 
     private var pageButton: some View {

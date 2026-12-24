@@ -113,7 +113,11 @@ final class BoardRenderingTests: XCTestCase {
 
     // MARK: - The page form's buttons
 
-    func testCancelPageIsClearOfTheOtherButtons() async throws {
+    func testCancelPageIsClearOfTheOtherButtonsAndPageStaysInPlace() async throws {
+        let paged = server.board
+        let notPaged = BoardJSON.board(
+            controllers: ["AB", "WM", "HD"].map { BoardJSON.controller($0, "AVAILABLE") }, teams: [BoardJSON.team(3, "WM", "HD")]
+        )
         let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
         await viewModel.refresh()
         let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
@@ -124,8 +128,9 @@ final class BoardRenderingTests: XCTestCase {
                 ("half-width", 512, .large), ("half-width-largest-text", 512, .accessibility5),
             ] {
                 let name = "form-\(who)-\(how)"
-                let form = NavigationStack { PagingView(target: target) }.environmentObject(viewModel)
-                try await show(form, at: size, width: CGFloat(width))
+                server.board = paged
+                await viewModel.refresh()
+                try await show(LiveForm(opened: target).environmentObject(viewModel), at: size, width: CGFloat(width))
                 let image = try await settledPicture()
                 attach(image, name)
                 let buttons = try PictureButtons(try XCTUnwrap(image.cgImage), size: window.bounds.size)
@@ -147,8 +152,19 @@ final class BoardRenderingTests: XCTestCase {
                         other.minX - cancel.maxX, cancel.minX - other.maxX, other.minY - cancel.maxY, cancel.minY - other.maxY
                     )
                     XCTAssertGreaterThanOrEqual(gap, 16, "\(name): \(words) \(other), Cancel page \(cancel)")
+                    XCTAssertGreaterThanOrEqual(other.height, 44, "\(name): \(words) is not a whole button")
                 }
+                XCTAssertGreaterThanOrEqual(page.height, 56, "\(name): Page is not the whole button")
                 XCTAssertGreaterThanOrEqual(cancel.height, 44, "\(name): too low to tap safely")
+
+                // Another console's change, in the order that leaves a time chosen and "Page" enabled.
+                server.board = notPaged
+                await viewModel.refresh()
+                let without = try await settledPicture()
+                attach(without, "\(name)-no-page")
+                let left = try PictureButtons(try XCTUnwrap(without.cgImage), size: window.bounds.size)
+                XCTAssertFalse(left.text.contains("Cancel"), "\(name): nothing to cancel in: \(left.text)")
+                XCTAssertEqual(left.frame(where: { $0 == "Page" }), page, "\(name): Page moved")
             }
         }
     }
@@ -316,6 +332,16 @@ final class BoardRenderingTests: XCTestCase {
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: try XCTUnwrap(image.cgImage)).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
+    }
+}
+
+/// The page form as the board shows it: every refresh hands it the person or team as they are now.
+private struct LiveForm: View {
+    @EnvironmentObject private var viewModel: PagingViewModel
+    let opened: PageTarget
+
+    var body: some View {
+        NavigationStack { PagingView(target: viewModel.facility?.current(opened) ?? opened) }
     }
 }
 
