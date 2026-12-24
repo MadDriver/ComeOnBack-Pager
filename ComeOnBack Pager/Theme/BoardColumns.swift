@@ -176,5 +176,6 @@ struct AckIcon: View {
         Image(systemName: acknowledged ? "checkmark.circle.fill" : "clock.fill")
             .foregroundColor(acknowledged ? .ackGreen : .pendingOrange)
             .fontWeight(.semibold)
+            .accessibilityLabel(acknowledged ? "Acknowledged" : "Not acknowledged")
     }
 }

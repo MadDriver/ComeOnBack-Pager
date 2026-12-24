@@ -85,3 +85,10 @@ jobs:
           xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
             -destination 'generic/platform=iOS' \
             -configuration Release CODE_SIGNING_ALLOWED=NO build
+
+      # The hooks of the UI tests (another server, a ready-made sign-in) must not ship.
+      - name: Check that the release has no test hooks
+        run: |
+          set -euo pipefail
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -path '*Release-iphoneos/ComeOnBack Pager.app' -print -quit)
+          scripts/check-release.sh "$APP"

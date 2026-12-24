@@ -57,12 +57,29 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+      - path: TestSupport
     dependencies:
       - target: ComeOnBack Pager
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: co.amalgamated.ComeOnBackPager.Tests
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "2"
+
+  # Taps through the real app against a stand-in server. Run by ui-tests.yml, not by ci.yml.
+  ComeOnBackPagerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+      - path: TestSupport
+    dependencies:
+      - target: ComeOnBack Pager
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: co.amalgamated.ComeOnBackPager.UITests
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "2"
 
@@ -83,3 +100,13 @@ schemes:
       config: Debug
     archive:
       config: Release
+
+  ComeOnBackPagerUITests:
+    build:
+      targets:
+        ComeOnBack Pager: all
+        ComeOnBackPagerUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - ComeOnBackPagerUITests

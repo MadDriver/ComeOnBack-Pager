@@ -22,7 +22,7 @@ enum OAuthConfig {
     /// this file — see `Configs/Local.xcconfig.example`.
     static var baseURL: URL {
         #if DEBUG
-        return LocalEnvironment.url(forInfoDictionaryKey: "COBAuthBaseURL")
+        return UITestLaunch.server ?? LocalEnvironment.url(forInfoDictionaryKey: "COBAuthBaseURL")
             ?? URL(string: "http://localhost:8086")!
         #else
         return URL(string: "https://atcauth.com")!

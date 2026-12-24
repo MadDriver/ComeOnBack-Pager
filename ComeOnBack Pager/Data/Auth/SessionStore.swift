@@ -49,7 +49,12 @@ final class SessionStore: ObservableObject {
             // without an explicit logout. A Sendable box lets the closure capture
             // `self` only after init completes (Swift-6-safe).
             let box = InvalidationCallbackBox()
-            let manager = AuthManager(onInvalidated: { box.callback?() })
+            #if DEBUG
+            let store: TokenStoring = UITestLaunch.tokenStore ?? KeychainTokenStore()
+            #else
+            let store: TokenStoring = KeychainTokenStore()
+            #endif
+            let manager = AuthManager(store: store, onInvalidated: { box.callback?() })
             self.auth = manager
             box.callback = { [weak self] in
                 Task { @MainActor in self?.session = .loggedOut }

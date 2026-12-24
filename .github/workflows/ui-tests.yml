@@ -1,0 +1,79 @@
+name: UI tests
+
+# Taps through the app in a simulator, against a stand-in server inside the tests (UITests/).
+# Only by hand: it takes minutes, and a pull request already has ci.yml.
+
+on:
+  workflow_dispatch: {}
+  # TEMPORARY, until this file is on main: GitHub starts a workflow by hand only from there.
+  push:
+    branches: [test/ui-flows]
+
+concurrency:
+  group: ui-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  XCODEGEN_VERSION: 2.49.1
+  XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+  # A UI test runs in an app of its own, which a simulator wants signed. This needs no certificate.
+  SIGN_LOCALLY: CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+
+jobs:
+  ui-tests:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 16
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '16'
+
+      # The first start of a simulator takes longer than the build, so it starts now.
+      - name: Start an iPad simulator in the background
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | contains("iOS-18")) | .value[]
+             | select(.name | startswith("iPad"))][0].udid // empty')
+          [ -n "$UDID" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          nohup xcrun simctl boot "$UDID" > "$RUNNER_TEMP/simulator.log" 2>&1 &
+
+      - name: Generate the Xcode project
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+
+      - name: Build
+        run: |
+          xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPagerUITests \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
+            -configuration Debug COMPILER_INDEX_STORE_ENABLE=NO $SIGN_LOCALLY -quiet build-for-testing
+
+      - name: Run the UI tests
+        run: |
+          xcrun simctl bootstatus "$UDID"
+          xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPagerUITests \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build \
+            -resultBundlePath UITests.xcresult test-without-building
+
+      # The steps with pictures of the screen, for looking into a failure (made-up data).
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ui-tests-result
+          path: UITests.xcresult
+          retention-days: 7
+
+      # TEMPORARY, to be removed before the merge.
+      - name: Plant faults, each of which has to turn its test red
+        run: scripts/plant-faults.sh

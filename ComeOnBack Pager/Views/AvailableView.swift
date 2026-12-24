@@ -45,6 +45,7 @@ struct AvailableView: View {
             } label: {
                 AvailableCellView(controller: controller, plan: plan)
             }
+            .accessibilityIdentifier("available.\(controller.initials)")
         case .team(let unit, let plan):
             NavigationLink {
                 PagingView(target: .team(unit))

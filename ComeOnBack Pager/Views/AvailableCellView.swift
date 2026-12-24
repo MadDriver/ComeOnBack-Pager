@@ -66,6 +66,7 @@ struct AvailableCellView: View {
         }
         .buttonStyle(.plain)
         .disabled(moving)
+        .accessibilityLabel("Move \(controller.initials) on position")
     }
 
     /// Ack indicator for registered controllers; a tappable phone (ack-by-phone) for
@@ -96,6 +97,7 @@ struct AvailableCellView: View {
             .buttonStyle(.plain)
             // Nothing to acknowledge until they've been paged (gray phone).
             .disabled(controller.beBack == nil || acknowledging)
+            .accessibilityLabel("Acknowledge for \(controller.initials), reached by phone")
         }
     }
 }
