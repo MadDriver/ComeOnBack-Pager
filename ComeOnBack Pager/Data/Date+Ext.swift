@@ -1,6 +1,6 @@
 import Foundation
 
-let ONEDAY = 60 * 60 * 12
+let ONEDAY = 60 * 60 * 24
 let ONEHOUR = 60 * 60
 let ONEMINUTE = 60
 
@@ -45,7 +45,7 @@ extension Date {
         let minutes = (delta - (hours * ONEHOUR)) / 60
 
         if days > 0 {
-            return ("\(days)d \(hours)h")
+            return ("\(days)d \(hours % 24)h")
         }
 
         if hours > 0 {
