@@ -7,8 +7,8 @@
 //  The page modal. Works on a `PageTarget` — a single controller or a whole training
 //  team (R2). The time picker (clock / ASAP / SOON) and position grid are shared; the
 //  submit routes to the controller or team endpoint, and teams gain move-on/off +
-//  split affordances. After a direct page whose position matches an unassigned plan,
-//  the §9.2 reconciliation prompt offers to associate or delete that plan.
+//  split affordances. If the page's position matches an unassigned plan, the board asks
+//  what to do with that plan (§9.2, `PlanPrompt`).
 //
 
 import SwiftUI
@@ -57,10 +57,6 @@ struct PagingView: View {
     @State var clockBeBackMinutes: Int?
     @State var selectedBeBackMinutes: String?
     @State var timePicker: TimeASAPPicker = .normal
-
-    /// Set after a direct page whose position matches an unassigned plan (§9.2); drives
-    /// the reconciliation prompt instead of an immediate dismiss.
-    @State private var adoptPlan: PlannedPosition?
 
     var target: PageTarget
 
@@ -113,26 +109,12 @@ struct PagingView: View {
         }
         .frame(maxHeight: .infinity)
         .padding()
-        .failureBanners(ownActions: ownActions)
+        .actionBanners(ownActions: ownActions) { dismiss() }
         .navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") { dismiss() }
             }
-        }
-        .confirmationDialog(
-            adoptPromptTitle,
-            isPresented: Binding(get: { adoptPlan != nil }, set: { if !$0 { adoptPlan = nil; dismiss() } }),
-            titleVisibility: .visible
-        ) {
-            if !isTeam {
-                // assign_team has no adopt path — associate is single-controller only.
-                Button("Associate this page with the plan") { reconcile(adopt: true) }
-            }
-            Button("Delete the unassigned plan", role: .destructive) { reconcile(adopt: false) }
-            Button("Keep both", role: .cancel) { adoptPlan = nil; dismiss() }
-        } message: {
-            Text(adoptPromptMessage)
         }
     }
 
@@ -141,7 +123,7 @@ struct PagingView: View {
         VStack(spacing: Spacing.lg) {
             Text(beBackText)
                 .font(.title2).bold()
-                .lineLimit(2).minimumScaleFactor(0.7)
+                .lineLimit(2).minimumScaleFactor(0.3)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(alignment: .top, spacing: Spacing.xl) {
@@ -283,15 +265,6 @@ struct PagingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var adoptPromptTitle: String {
-        "Plan exists for \(adoptPlan?.position ?? "")"
-    }
-    private var adoptPromptMessage: String {
-        guard let plan = adoptPlan else { return "" }
-        return "\(label) was just paged for \(plan.position), and an unassigned plan for "
-            + "\(plan.position) @ \(plan.time) exists. What should happen to the plan?"
-    }
-
     @ViewBuilder
     private var asapView: some View {
         sentinelCircle(text: "ASAP", fill: .red)
@@ -386,28 +359,7 @@ extension PagingView {
             return
         }
 
-        let beBack = BeBack(timeString: beBackTime, forPosition: beBackPosition)
-        Task {
-            guard await pagingVM.perform(.page(target, beBack)) else { return }
-            // §9.2: a direct page for a position that has an unassigned plan →
-            // prompt to reconcile; otherwise close.
-            if let plan = pagingVM.matchingUnassignedPlan(forPosition: beBack.forPosition) {
-                adoptPlan = plan
-            } else {
-                dismiss()
-            }
-        }
-    }
-
-    /// Resolve the §9.2 prompt: adopt the direct page into the plan, or delete the plan.
-    /// The prompt closes this screen, so a failure here shows on the board.
-    private func reconcile(adopt: Bool) {
-        guard let plan = adoptPlan else { return }
-        if adopt, case .controller(let controller) = target {
-            performThenClose(.adoptPlan(plan, by: controller))
-        } else {
-            performThenClose(.cancelPlan(plan))
-        }
+        performThenClose(.page(target, BeBack(timeString: beBackTime, forPosition: beBackPosition)))
     }
 
     private func split() {

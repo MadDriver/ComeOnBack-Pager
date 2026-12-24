@@ -55,18 +55,18 @@ struct OnPositionTeamCellView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Spacing.sm) {
                     Text(unit.label).font(.title3.weight(.bold))
-                        .lineLimit(1).minimumScaleFactor(0.6)
                     TeamBadge()
                 }
                 Text(unit.ojti.atTime?.relative() ?? "")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
+            .shrinksToFit()
             Spacer(minLength: Spacing.xs)
             Image(systemName: "arrowshape.right")
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, Spacing.md)
-        .frame(height: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight)
     }
 }
 

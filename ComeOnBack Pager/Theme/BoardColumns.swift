@@ -21,13 +21,19 @@ enum BoardColumns {
     static let position: CGFloat = 64    // for-position
     static let plan: CGFloat = 110       // "plan: XX" badge
     static let status: CGFloat = 44      // ack / phone
-    static let rowHeight: CGFloat = 56
+    static let rowHeight: CGFloat = 56   // minimum; rows grow with the text size
     static let spacing = Spacing.md
     /// Vertical gap between row cards.
     static let rowGap: CGFloat = 3
 }
 
 extension View {
+    /// One line that shrinks as far as it must, for initials, names and times: a truncated
+    /// one ("10:…") is worse than a small one, above all at the largest text sizes.
+    func shrinksToFit() -> some View {
+        lineLimit(1).minimumScaleFactor(0.2)
+    }
+
     /// The controller column's frame, shared by the header and every row type.
     func controllerColumn() -> some View {
         frame(minWidth: BoardColumns.controllerMin, maxWidth: BoardColumns.controllerMax,
@@ -84,8 +90,7 @@ struct BoardColumnHeader: View {
             SectionHeader("Ack").frame(width: BoardColumns.status)
             Spacer(minLength: 0)
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
+        .shrinksToFit()
         // Row content starts at the list inset (md) plus the card's own padding (md).
         .padding(.horizontal, Spacing.md * 2)
     }
@@ -107,8 +112,35 @@ struct ControllerLabel: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
+        .shrinksToFit()
+    }
+}
+
+/// A team's two sets of initials. The roles and the tag give way first, so the initials
+/// stay readable in a narrow column or at a large text size.
+struct TeamLabel: View {
+    let unit: TeamUnit
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.sm) { TeamBadge(); names(withRoles: true) }
+            HStack(spacing: Spacing.sm) { TeamBadge(); names(withRoles: false) }
+            names(withRoles: false)
+        }
+        .shrinksToFit()
+    }
+
+    // One Text, so it shrinks as a whole instead of squeezing one of its parts.
+    private func names(withRoles: Bool) -> Text {
+        initials(unit.ojti, role: withRoles ? "OJTI" : nil)
+            + Text(" + ").foregroundColor(.secondary)
+            + initials(unit.trainee, role: withRoles ? "TRN" : nil)
+    }
+
+    private func initials(_ controller: Controller, role: String?) -> Text {
+        let initials = Text(controller.initials).font(.title3.weight(.bold))
+        guard let role else { return initials }
+        return initials + Text(" \(role)").font(.caption2).foregroundColor(.secondary).baselineOffset(4)
     }
 }
 
@@ -129,7 +161,7 @@ struct PlanBadge: View {
         Text("plan: \(position)")
             .font(.caption).bold()
             .foregroundColor(.pendingOrange)
-            .lineLimit(1).minimumScaleFactor(0.7)
+            .shrinksToFit()
     }
 }
 

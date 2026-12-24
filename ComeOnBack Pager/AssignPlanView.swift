@@ -95,7 +95,7 @@ struct AssignPlanView: View {
             .padding()
         }
         // Assign and cancel share an id, so this covers both.
-        .failureBanners(ownActions: [.cancelPlan(plan)])
+        .actionBanners(ownActions: [.cancelPlan(plan)]) { dismiss() }
         .navigationTitle("Fill \(plan.position) @ \(displayTime(plan.time))")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)

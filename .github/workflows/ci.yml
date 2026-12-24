@@ -47,7 +47,21 @@ jobs:
           [ -n "$UDID" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
           xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
             -destination "platform=iOS Simulator,id=$UDID" \
+            -resultBundlePath Tests.xcresult \
             -configuration Debug CODE_SIGNING_ALLOWED=NO test
+
+      # What BoardRenderingTests drew (made-up data), for looking at a layout change.
+      - name: Export the rendered screens
+        if: always()
+        run: xcrun xcresulttool export attachments --path Tests.xcresult --output-path screens
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rendered-screens
+          path: screens
+          if-no-files-found: ignore
+          retention-days: 14
 
   # `#if DEBUG` code vanishes here, so a Debug-only compile check cannot vouch for the
   # shipping build. Same Xcode, SDK and configuration as release.yml's archive, unsigned.

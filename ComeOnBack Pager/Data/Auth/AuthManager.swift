@@ -160,13 +160,15 @@ actor AuthManager {
 
     // MARK: - Logout
 
-    /// Revoke the refresh token (best-effort) and clear local tokens. Logout must
-    /// succeed even when revocation can't reach the server.
+    /// Clear local tokens, then revoke the refresh token (best-effort). Logout must
+    /// succeed even when revocation can't reach the server, and clearing first means a
+    /// slow revoke cannot wipe the tokens of an enrollment made in the meantime.
     func revokeAndClear() async {
-        if let current = try? store.load() {
+        let current = try? store.load()
+        try? store.clear()
+        if let current {
             try? await oauth.revoke(refreshToken: current.refreshToken)
         }
-        try? store.clear()
     }
 
     // MARK: - Helpers

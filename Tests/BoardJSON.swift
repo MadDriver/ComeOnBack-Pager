@@ -48,3 +48,8 @@ enum BoardJSON {
         return #"{"id":\#(id),"position":"\#(position)","time":"\#(time)","status":"\#(status)"\#(assignee)}"#
     }
 }
+
+/// A local wall-clock time on a fixed day.
+func localTime(_ hour: Int, _ minute: Int, dayOffset: Int = 0) -> Date {
+    Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 15 + dayOffset, hour: hour, minute: minute))!
+}

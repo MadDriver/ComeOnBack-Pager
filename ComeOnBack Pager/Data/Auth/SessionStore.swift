@@ -104,10 +104,11 @@ final class SessionStore: ObservableObject {
     /// drop to enrollment. The board goes away with any failed write it was showing, so
     /// the enrollment screen has to say that the last one may be lost.
     func forceLoggedOut() async {
-        await auth.revokeAndClear()
         session = .loggedOut
         appLock = .none
         loginError = "The server signed this workstation out. If you just sent a page or made a change, it may not have gone through."
+        // Last: the revoke can hang for as long as the connection does.
+        await auth.revokeAndClear()
     }
 }
 

@@ -48,7 +48,8 @@ struct AvailableCellView: View {
 
             Spacer(minLength: 0)
         }
-        .frame(height: BoardColumns.rowHeight)
+        .shrinksToFit()
+        .frame(minHeight: BoardColumns.rowHeight)
     }
 
     @ViewBuilder

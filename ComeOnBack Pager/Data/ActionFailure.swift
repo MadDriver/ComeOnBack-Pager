@@ -1,0 +1,47 @@
+//
+//  ActionFailure.swift
+//  ComeOnBack Pager
+//
+//  A write that is not known to have gone through, and the question a page raises when a
+//  plan for the same position is still unassigned.
+//
+
+import Foundation
+
+/// Stays on screen until it is retried successfully, superseded or dismissed, or until the
+/// board shows the result after all.
+struct ActionFailure: Identifiable, Equatable {
+    let action: ConsoleAction
+    var reason: String
+    /// The server's error code, when it answered with one.
+    var code: String? = nil
+    /// The server may have applied it: the reply was lost, or it failed partway.
+    var outcomeUnknown: Bool
+    var date: Date
+    /// When the requested clock time passes.
+    var deadline: Date?
+    /// The board has been fetched since the attempt, so what it shows counts as evidence.
+    var boardFetchedSince = false
+
+    var id: String { action.id }
+    var title: String { action.failureTitle }
+}
+
+/// What the person can safely do about a failure now.
+enum FailureAdvice: Equatable {
+    /// Nothing it concerns has changed, so sending it again is still what was meant.
+    case retry
+    case timePassed(String)
+    case boardChanged
+    /// The outcome is only shown on the screen that sends it.
+    case useMessages
+}
+
+/// "AB was paged for LC2, which has an unassigned plan. What should happen to the plan?"
+struct PlanPrompt: Identifiable, Equatable {
+    let plan: PlannedPosition
+    let target: PageTarget
+    let page: BeBack
+
+    var id: Int { plan.id }
+}

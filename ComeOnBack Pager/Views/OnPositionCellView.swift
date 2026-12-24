@@ -21,7 +21,7 @@ struct OnPositionCellView: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            .lineLimit(1)
+            .shrinksToFit()
 
             Group {
                 if pagingVM.isRunning(moveAction) {
@@ -35,7 +35,7 @@ struct OnPositionCellView: View {
             .frame(width: BoardColumns.status)
         }
         .padding(.leading, Spacing.md)
-        .frame(height: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight)
         .contentShape(Rectangle()) // the whole row is the move-off target
         .onTapGesture {
             Task { await pagingVM.perform(moveAction) }

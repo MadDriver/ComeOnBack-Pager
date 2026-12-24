@@ -1,0 +1,140 @@
+//
+//  ActionStanding.swift
+//  ComeOnBack Pager
+//
+//  Whether a write still makes sense against the current board. The API applies whatever
+//  it is sent: a second page overwrites the first and alerts again, and a late cancel,
+//  acknowledge, move or sign-out hits whatever is there now. So an attempt whose outcome
+//  is unknown is checked here before anything is sent again.
+//
+
+import Foundation
+
+enum ActionStanding {
+    /// The board already shows the result that was asked for.
+    case done
+    /// Everything it concerns is as it was when it was asked for.
+    case unchanged
+    /// Something it concerns is different now, so it may no longer be what was meant.
+    case changed
+}
+
+extension ConsoleAction {
+    func standing(on board: Facility) -> ActionStanding {
+        if isDone(on: board) { return .done }
+        return isUnchanged(on: board) ? .unchanged : .changed
+    }
+
+    private func isDone(on board: Facility) -> Bool {
+        switch self {
+        case .page(let target, let beBack):
+            // Repeating the page they already had looks the same whether or not it went out.
+            return target.members.allSatisfy { board.current($0)?.isPaged(beBack) == true }
+                && !target.members.allSatisfy { $0.isPaged(beBack) }
+        case .cancelPage(let target):
+            return target.members.allSatisfy {
+                board.current($0).map { $0.status != .PAGED_BACK && $0.beBack == nil } ?? false
+            }
+        case .acknowledge(let controller):
+            guard let asked = controller.beBack, let current = board.current(controller) else { return false }
+            return current.isPaged(asked) && current.beBack?.acknowledged == true
+        case .moveOnPosition(let target, let position):
+            return target.members.allSatisfy {
+                guard let current = board.current($0), current.status == .ON_POSITION else { return false }
+                return position == nil || current.position?.uppercased() == position?.uppercased()
+            }
+        case .moveOffPosition(let target):
+            return target.members.allSatisfy {
+                board.current($0).map { $0.status != .ON_POSITION && $0.status != .unknown } ?? false
+            }
+        case .signIn(let controllers, _):
+            return controllers.allSatisfy { board.current($0)?.status.isSignedIn == true }
+        case .signOut(let controllers, _):
+            return controllers.allSatisfy { board.current($0)?.status == .NOT_SIGNED_IN }
+        case .pairTeam(let ojti, let trainee):
+            return board.trainingTeams.contains { $0.ojti == ojti.initials && $0.trainee == trainee.initials }
+        case .splitTeam(let unit):
+            return !board.trainingTeams.contains { $0.id == unit.id }
+        case .createPlan(let position, let time, let existing, _, _):
+            guard let plan = board.plan(forPosition: position), plan.id != existing?.id else { return false }
+            return displayTime(plan.time) == displayTime(time)
+        case .assignPlan(let plan, .controller(let controller)), .adoptPlan(let plan, let controller, _):
+            return board.current(plan)?.controllerInitials == controller.initials
+        case .assignPlan(let plan, .team(let unit)):
+            return board.current(plan)?.teamId == unit.id
+        case .cancelPlan(let plan):
+            return board.current(plan) == nil
+        case .sendMessage:
+            return false // the board does not show messages
+        }
+    }
+
+    private func isUnchanged(on board: Facility) -> Bool {
+        switch self {
+        case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
+             .moveOffPosition(let target):
+            return board.isUnchanged(target)
+        case .acknowledge(let controller):
+            return board.isUnchanged(.controller(controller))
+        case .signIn(let controllers, _):
+            // The server skips anyone already signed in, so a batch that got halfway can resume.
+            return controllers.allSatisfy {
+                board.current($0)?.status.isSignedIn == true || board.isUnchanged(.controller($0))
+            }
+        case .signOut(let controllers, _):
+            return controllers.allSatisfy {
+                board.current($0)?.status == .NOT_SIGNED_IN || board.isUnchanged(.controller($0))
+            }
+        case .pairTeam(let ojti, let trainee):
+            let pair = [ojti.initials, trainee.initials]
+            return board.isUnchanged(.controller(ojti)) && board.isUnchanged(.controller(trainee))
+                && !board.trainingTeams.contains { pair.contains($0.ojti) || pair.contains($0.trainee) }
+        case .splitTeam(let unit):
+            return board.isUnchanged(.team(unit))
+        case .createPlan(let position, _, let existing, let overwrite, _):
+            return board.plan(forPosition: position) == existing && (overwrite || existing == nil)
+        case .assignPlan(let plan, let target):
+            return board.current(plan) == plan && board.isUnchanged(target)
+        case .adoptPlan(let plan, let controller, let page):
+            return board.current(plan) == plan && board.current(controller)?.isPaged(page) == true
+        case .cancelPlan(let plan):
+            return board.current(plan) == plan
+        case .sendMessage(_, let controllers, _):
+            return controllers.allSatisfy { board.current($0)?.status.isSignedIn == true }
+        }
+    }
+}
+
+extension Controller {
+    /// Paged for this time and position, acknowledged or not.
+    func isPaged(_ page: BeBack) -> Bool {
+        guard status == .PAGED_BACK, let beBack else { return false }
+        return beBack.atTime == page.atTime && beBack.sentinel == page.sentinel
+            && beBack.forPosition?.uppercased() == page.forPosition?.uppercased()
+    }
+
+    /// Same sign-in, same status since the same moment, same page.
+    fileprivate func isInSameState(as other: Controller) -> Bool {
+        status == other.status && atTime == other.atTime && signInTime == other.signInTime
+            && beBack == other.beBack && position == other.position
+    }
+}
+
+extension Facility {
+    func plan(forPosition position: String) -> PlannedPosition? {
+        plannedPositions.first { $0.position.uppercased() == position.uppercased() }
+    }
+
+    fileprivate func current(_ controller: Controller) -> Controller? {
+        allControllers.first { $0.initials == controller.initials }
+    }
+
+    fileprivate func current(_ plan: PlannedPosition) -> PlannedPosition? {
+        plannedPositions.first { $0.id == plan.id }
+    }
+
+    fileprivate func isUnchanged(_ target: PageTarget) -> Bool {
+        if case .team(let unit) = target, !trainingTeams.contains(unit.team) { return false }
+        return target.members.allSatisfy { current($0)?.isInSameState(as: $0) == true }
+    }
+}

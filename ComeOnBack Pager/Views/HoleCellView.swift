@@ -20,7 +20,6 @@ struct HoleCellView: View {
 
             Text(plan.position)
                 .font(.title3).bold()
-                .lineLimit(1).minimumScaleFactor(0.7)
                 .controllerColumn()
 
             Text(displayTime(plan.time))
@@ -37,7 +36,8 @@ struct HoleCellView: View {
 
             Spacer(minLength: 0)
         }
-        .frame(height: BoardColumns.rowHeight)
+        .shrinksToFit()
+        .frame(minHeight: BoardColumns.rowHeight)
     }
 }
 

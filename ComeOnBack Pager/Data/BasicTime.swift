@@ -51,6 +51,25 @@ public struct BasicTime: Hashable {
     }
 }
 
+extension BasicTime {
+    /// Minutes from `now` to this time of day, negative when it has passed. A bare HH:MM
+    /// has no date, so one more than 12 hours away belongs to the neighbouring day: at
+    /// 23:50, 00:05 is 15 minutes ahead; at 00:05, 23:55 is 10 minutes ago.
+    func minutesAway(from now: Date) -> Int {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: now)
+        let away = (hours * 60 + minutes) - ((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+        if away > 12 * 60 { return away - 24 * 60 }
+        if away < -12 * 60 { return away + 24 * 60 }
+        return away
+    }
+
+    /// The occurrence of this time of day nearest to `now`.
+    func nearestDate(to now: Date) -> Date {
+        let minuteStart = Calendar.current.dateInterval(of: .minute, for: now)?.start ?? now
+        return minuteStart.addingTimeInterval(Double(minutesAway(from: now)) * 60)
+    }
+}
+
 extension BasicTime: CustomStringConvertible {
     public var description: String {
         return stringValue

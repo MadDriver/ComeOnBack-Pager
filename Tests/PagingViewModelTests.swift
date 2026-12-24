@@ -12,31 +12,20 @@ import XCTest
 final class PagingViewModelTests: XCTestCase {
     private var server: StubServer!
     private var viewModel: PagingViewModel!
+    private var clock = localTime(9, 30)
 
     override func setUp() async throws {
         server = StubServer()
-        viewModel = PagingViewModel(api: server.makeClient())
+        viewModel = PagingViewModel(api: server.makeClient(), now: { [unowned self] in clock })
     }
 
-    /// Load a one-area board from controller, team and plan JSON fragments.
     private func load(controllers: [String], teams: [String] = [], plans: [String] = []) async {
-        server.board = .http(200, """
-            {"name":"Test","areas":[{"name":"A","positions":["LC1","LC2"],
-            "controllers":[\(controllers.joined(separator: ","))]}],
-            "trainingTeams":[\(teams.joined(separator: ","))],
-            "plannedPositions":[\(plans.joined(separator: ","))]}
-            """)
+        server.board = BoardJSON.board(controllers: controllers, teams: teams, plans: plans)
         await viewModel.refresh()
     }
 
     private func controller(_ initials: String, _ status: String, page: String? = nil, at minute: Int = 0) -> String {
-        let beBack = page.map { #","beBack":{"time":"\#($0)","acknowledged":false}"# } ?? ""
-        let time = String(format: "2026-01-01T10:%02d:00Z", minute)
-        return #"{"initials":"\#(initials)","status":"\#(status)","atTime":"\#(time)"\#(beBack)}"#
-    }
-
-    private func plan(_ id: Int, _ position: String, _ time: String, status: String = "planned", assignee: String = "") -> String {
-        #"{"id":\#(id),"position":"\#(position)","time":"\#(time)","status":"\#(status)"\#(assignee)}"#
+        BoardJSON.controller(initials, status, page: page, minute: minute)
     }
 
     // MARK: - Poll
@@ -96,7 +85,7 @@ final class PagingViewModelTests: XCTestCase {
                 controller("TM", "PAGED_BACK", page: "10:30"), controller("SN", "PAGED_BACK", page: "SOON"),
                 controller("AS", "PAGED_BACK", page: "ASAP"), controller("OP", "ON_POSITION"),
             ],
-            plans: [plan(1, "LC1", "9:40"), plan(2, "LC2", "10:30", status: "paged", assignee: #","controllerInitials":"TM""#)]
+            plans: [BoardJSON.plan(1, "LC1", "9:40"), BoardJSON.plan(2, "LC2", "10:30", controller: "TM")]
         )
         XCTAssertEqual(
             viewModel.availableItems.map(\.id),
@@ -122,12 +111,47 @@ final class PagingViewModelTests: XCTestCase {
 
     func testOnlyAnUnassignedPlanMatchesADirectPage() async {
         await load(controllers: [], plans: [
-            plan(1, "LC1", "9:40"),
-            plan(2, "LC2", "9:50", status: "paged", assignee: #","controllerInitials":"AB""#),
+            BoardJSON.plan(1, "LC1", "9:40"),
+            BoardJSON.plan(2, "LC2", "9:50", controller: "AB"),
         ])
         XCTAssertEqual(viewModel.matchingUnassignedPlan(forPosition: "lc1")?.id, 1)
         XCTAssertNil(viewModel.matchingUnassignedPlan(forPosition: "LC2"))
         XCTAssertNil(viewModel.matchingUnassignedPlan(forPosition: nil))
+    }
+
+    func testQueueStaysInOrderAcrossMidnight() async {
+        clock = localTime(23, 50)
+        await load(
+            controllers: [controller("LT", "PAGED_BACK", page: "00:05"), controller("ER", "PAGED_BACK", page: "23:55")],
+            plans: [BoardJSON.plan(1, "LC1", "0:00")]
+        )
+        XCTAssertEqual(viewModel.availableItems.map(\.id), ["single-ER", "hole-1", "single-LT"])
+        XCTAssertEqual(viewModel.pagedBack.map(\.initials), ["ER", "LT"])
+
+        clock = localTime(0, 2)
+        XCTAssertEqual(viewModel.availableItems.map(\.id), ["single-ER", "hole-1", "single-LT"])
+    }
+
+    func testTimesMoreThanTwelveHoursAwayBelongToTheNeighbouringDay() throws {
+        let night = localTime(23, 50), morning = localTime(0, 5), noon = localTime(12, 0)
+        XCTAssertEqual(try BasicTime("00:05").minutesAway(from: night), 15)
+        XCTAssertEqual(try BasicTime("23:40").minutesAway(from: night), -10)
+        XCTAssertEqual(try BasicTime("23:55").minutesAway(from: morning), -10)
+        XCTAssertEqual(try BasicTime("00:15").minutesAway(from: morning), 10)
+        XCTAssertEqual(try BasicTime("00:00").minutesAway(from: noon), -720)
+        XCTAssertEqual(try BasicTime("23:59").minutesAway(from: noon), 719)
+        XCTAssertEqual(try BasicTime("00:05").nearestDate(to: night), localTime(0, 5, dayOffset: 1))
+        XCTAssertEqual(try BasicTime("23:55").nearestDate(to: morning), localTime(23, 55, dayOffset: -1))
+    }
+
+    func testSelectionHiddenByAFilterIsStillSentAndCounted() async {
+        await load(controllers: ["AB", "CD", "EF"].map { controller($0, "NOT_SIGNED_IN") })
+        let roster = viewModel.notSignedIn
+        let selection = RosterSelection(["AB", "EF", "ZZ"], in: roster, visible: roster.filter { $0.initials == "EF" })
+        XCTAssertEqual(selection.controllers.map(\.initials), ["AB", "EF"])
+        XCTAssertEqual(selection.buttonTitle("Sign in"), "Sign in 2 (1 hidden)")
+        XCTAssertEqual(RosterSelection(["AB"], in: roster, visible: roster).buttonTitle("Sign in"), "Sign in 1")
+        XCTAssertEqual(RosterSelection([], in: roster, visible: roster).buttonTitle("Sign in"), "Sign in")
     }
 
     func testMinutePresetsLandOnFiveMinuteMarks() throws {

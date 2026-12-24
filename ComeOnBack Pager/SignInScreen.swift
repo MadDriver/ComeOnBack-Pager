@@ -3,8 +3,6 @@ import SwiftUI
 struct SignInScreen: View {
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
-    // Initials, not `Controller`s: a poll replaces those, and a changed one would no
-    // longer match its selection.
     @State private var selectedInitials: Set<String> = []
     @State private var attempt = UUID()
     @State private var searchInitials = ""
@@ -35,11 +33,10 @@ struct SignInScreen: View {
             .sorted(by: { $0.initials < $1.initials })
     }
     
-    /// Only what is on screen gets signed in; a selection hidden by the area or search
-    /// filter is left out.
-    private var signInAction: ConsoleAction {
-        .signIn(controllers.filter { selectedInitials.contains($0.initials) }, attempt: attempt)
+    private var selection: RosterSelection {
+        RosterSelection(selectedInitials, in: pagingVM.notSignedIn, visible: controllers)
     }
+    private var signInAction: ConsoleAction { .signIn(selection.controllers, attempt: attempt) }
 
     var body: some View {
         NavigationStack {  // I believe to make it "searchable" it needs to be in a nav stack.  More research needed
@@ -73,15 +70,14 @@ struct SignInScreen: View {
                     Button("Cancel", role: .cancel, action: dismissSignInSheet)
                         .buttonStyle(.bordered)
                         .controlSize(.large)
-                    Button("Sign in", action: signInControllers)
+                    Button(selection.buttonTitle("Sign in"), action: signInControllers)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
-                        .disabled(pagingVM.isRunning(signInAction)
-                                  || controllers.allSatisfy { !selectedInitials.contains($0.initials) })
+                        .disabled(pagingVM.isRunning(signInAction) || selection.controllers.isEmpty)
                 }
             } // V Stack
             .padding(.top)
-            .failureBanners(ownActions: [signInAction])
+            .actionBanners(ownActions: [signInAction]) { dismiss() }
         } // Nav Stack
         .searchable(text: $searchInitials)
         .task {

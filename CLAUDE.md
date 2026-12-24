@@ -99,8 +99,10 @@ scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read
 ## Conventions
 
 - Board writes from a view go through `PagingViewModel.perform(_ action: ConsoleAction)`,
-  which records a failure for `FailureBanners` to show. Close a screen only when it
-  returns true. A new screen that writes needs `.failureBanners(ownActions:)`.
+  which records a failure for `ActionBanners` to show. Close a screen only when it
+  returns true. A new screen that writes needs `.actionBanners(ownActions:onConfirmed:)`.
+- The API has no duplicate check. A new `ConsoleAction` case must say in
+  `ActionStanding.swift` when the board shows it as done and when resending is still safe.
 - Edits go in a worktree dir, never `.bare/`. Secrets are gitignored — never commit them.
 - v3 wire contract: `../../api/main/docs/api/v3-mobile-contract.md`. Migration plan:
   `docs/2026-07-09-pager-v3-migration-plan.md` (workspace root `docs/`).

@@ -44,7 +44,7 @@ struct HomeScreen: View {
             VStack(spacing: 0) {
                 topBar
                 Divider()
-                FailureBanners()
+                ActionBanners(showsPlanPrompts: true)
                 GeometryReader { geometry in
                     HStack(spacing: 0) {
                         // 40/60: the AVAILABLE table no longer stretches to fill its

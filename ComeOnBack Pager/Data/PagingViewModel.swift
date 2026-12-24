@@ -6,10 +6,11 @@
 //  (web-console cadence) replaces v1's split `updateAllControllers` (facility) +
 //  `shortPoll` (signed-in) and the 30s / 5-min timers. One payload carries the whole
 //  roster nested in `areas[].controllers`; the board lists are derived from each
-//  controller's `status`. Writes go through the console `APIClient`, then trigger an
-//  immediate refetch.
+//  controller's `status`. Writes go through `perform`, which refetches the board and keeps
+//  whatever did not go through in `failures`.
 //
 
+import Combine
 import SwiftUI
 import OSLog
 
@@ -20,20 +21,43 @@ final class PagingViewModel: ObservableObject {
     @Published var facility: Facility? = nil
     /// Non-nil after a transient poll failure; surfaced as a board alert.
     @Published var errorMessage: String? = nil
-    /// Writes that did not go through, newest first; shown by `FailureBanners`.
+    /// Writes not known to have gone through, newest first; shown by `ActionBanners`.
     @Published private(set) var failures: [ActionFailure] = []
+    /// Accepted writes the board has not caught up with, once that takes long enough to
+    /// notice. Until it does, the people concerned still look untouched.
+    @Published private(set) var notYetOnBoard: [ConsoleAction] = []
+    /// Direct pages whose position has an unassigned plan (§9.2), shown on the board.
+    @Published private(set) var planPrompts: [PlanPrompt] = []
     /// Ids of the writes awaiting an answer.
     @Published private var running: Set<String> = []
+    /// Per-recipient outcomes of the messages sent, by the sending screen's attempt.
+    private(set) var messageResults: [UUID: [SendResult]] = [:]
+
+    /// Fires when the board shows that a write reported as failed did go through, so the
+    /// screen that sent it can close.
+    let confirmations = PassthroughSubject<ConsoleAction, Never>()
 
     private let api: APIClient
+    private let now: () -> Date
+    private let noticeDelay: TimeInterval
+    private var awaitingBoard: [ConsoleAction] = []
+
+    // Fetches are numbered in the order they start. One that started before the latest
+    // write finished, or before a fetch already shown, carries an older board.
+    private var fetchCount = 0
+    private var newestShownFetch = 0
+    private var oldestUsableFetch = 1
+
     /// Last strong validator; sent as `If-None-Match` so an unchanged tick is a cheap 304.
     private var etag: String? = nil
     /// Set on a terminal condition (410 upgrade / 403 revoked / unrecoverable 401) so
     /// the poll loop stops promptly — the session/lock flip tears this screen down too.
     private var terminated = false
 
-    init(api: APIClient) {
+    init(api: APIClient, now: @escaping () -> Date = Date.init, noticeDelay: TimeInterval = 1.5) {
         self.api = api
+        self.now = now
+        self.noticeDelay = noticeDelay
     }
 
     // MARK: - Polling
@@ -50,22 +74,33 @@ final class PagingViewModel: ObservableObject {
 
     /// One conditional fetch: 200 → swap the board + ETag; 304 → keep it. Terminal
     /// errors have already flipped the session/lock at the choke point; transient ones
-    /// surface a message and leave the last board in place.
-    func refresh() async {
+    /// surface a message and leave the last board in place. Returns whether the board is
+    /// now at least as recent as this call.
+    @discardableResult
+    func refresh() async -> Bool {
+        fetchCount += 1
+        let fetch = fetchCount
         do {
-            switch try await api.getStatus(etag: etag) {
-            case .modified(let facility, let newEtag):
+            let result = try await api.getStatus(etag: etag)
+            guard fetch >= oldestUsableFetch else { return newestShownFetch > fetch }
+            if case .modified(let facility, let newEtag) = result {
                 self.facility = facility
                 self.etag = newEtag
-            case .notModified:
-                break
             }
+            newestShownFetch = fetch
+            oldestUsableFetch = fetch + 1
             errorMessage = nil
-        } catch APIError.upgradeRequired, APIError.forbidden, APIError.unauthorized {
+            reconcileWithBoard()
+            return true
+        } catch let error as APIError where error.isTerminal {
             terminated = true
+            return false
         } catch {
+            guard fetch >= oldestUsableFetch else { return newestShownFetch > fetch }
             errorMessage = "Unable to reach the server. Retrying…"
+            notYetOnBoard = awaitingBoard
             logger.error("status poll failed: \(error)")
+            return false
         }
     }
 
@@ -75,16 +110,8 @@ final class PagingViewModel: ObservableObject {
         facility?.allControllers ?? []
     }
 
-    /// A controller is "signed in" for anything but NOT_SIGNED_IN (an `.unknown`
-    /// status is treated as neither signed-in nor not-signed-in, so a garbage record
-    /// stays invisible rather than miscategorized).
     var signedIn: [Controller] {
-        allControllers.filter { c in
-            switch c.status {
-            case .AVAILABLE, .PAGED_BACK, .ON_POSITION, .OTHER_DUTIES, .SIGNED_IN: return true
-            case .NOT_SIGNED_IN, .unknown: return false
-            }
-        }
+        allControllers.filter { $0.status.isSignedIn }
     }
 
     var notSignedIn: [Controller] {
@@ -92,15 +119,10 @@ final class PagingViewModel: ObservableObject {
     }
 
     var pagedBack: [Controller] {
-        signedIn
+        let now = self.now()
+        return signedIn
             .filter { $0.status == .PAGED_BACK }
-            .sorted { lhs, rhs in
-                guard let lhsBeBack = lhs.beBack, let rhsBeBack = rhs.beBack else {
-                    logger.error("Trying to sort controllers without beBacks defined. \(lhs)-\(rhs)")
-                    return false
-                }
-                return lhsBeBack < rhsBeBack
-            }
+            .sorted { timeRank($0.beBack?.stringValue, now: now) < timeRank($1.beBack?.stringValue, now: now) }
     }
 
     /// Effectively empty under v3 (the API signs controllers in as AVAILABLE, so they
@@ -180,7 +202,8 @@ final class PagingViewModel: ObservableObject {
             }
         }
         queue.append(contentsOf: holes.map { AvailableRow.hole($0) })
-        queue.sort { timeRank($0.queueTime) < timeRank($1.queueTime) }
+        let now = self.now()
+        queue.sort { timeRank($0.queueTime, now: now) < timeRank($1.queueTime, now: now) }
 
         // Available: not paged, not on position. A team shows only when both members
         // are available (else its members appear as singles).
@@ -236,24 +259,35 @@ final class PagingViewModel: ObservableObject {
 
     // MARK: - Performing writes
 
-    /// Run a write from the UI. Returns true only when the server accepted it; a failure
-    /// is recorded in `failures`, so no caller can drop one silently. A second call for
-    /// an action already in flight is ignored.
+    /// Run a write from the UI. Returns true only when the server accepted it or the board
+    /// shows it; anything else is recorded in `failures`, so no caller can drop one
+    /// silently. A second call for an action already in flight is ignored.
     @discardableResult
     func perform(_ action: ConsoleAction) async -> Bool {
-        guard running.insert(action.id).inserted else { return false }
-        defer { running.remove(action.id) }
-        do {
-            try await send(action)
-            failures.removeAll { $0.id == action.id }
-            return true
-        } catch {
-            logger.error("\(action.failureTitle): \(error)")
-            let detail = (error as? APIError)?.userMessage ?? "Something went wrong. Try again."
-            failures.removeAll { $0.id == action.id }
-            failures.insert(ActionFailure(action: action, detail: detail, date: Date()), at: 0)
-            return false
+        let earlier = failures.first { $0.id == action.id }
+        let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
+        return await run(action, deadline: action.clockTime?.nearestDate(to: now()), checkingBoardFirst: inDoubt)
+    }
+
+    /// Send a failed write again, but only if the board, fetched afresh, shows that it is
+    /// still wanted.
+    @discardableResult
+    func retry(_ failure: ActionFailure) async -> Bool {
+        guard advice(for: failure) == .retry else { return false }
+        return await run(failure.action, deadline: failure.deadline, checkingBoardFirst: true, isRetry: true)
+    }
+
+    func advice(for failure: ActionFailure) -> FailureAdvice {
+        if case .sendMessage = failure.action { return .useMessages }
+        if let deadline = failure.deadline, let time = failure.action.clockTime, now() >= deadline {
+            return .timePassed(time.stringValue)
         }
+        if let facility, failure.action.standing(on: facility) == .changed { return .boardChanged }
+        return .retry
+    }
+
+    func failure(for action: ConsoleAction) -> ActionFailure? {
+        failures.first { $0.id == action.id }
     }
 
     func isRunning(_ action: ConsoleAction) -> Bool {
@@ -264,159 +298,188 @@ final class PagingViewModel: ObservableObject {
         failures.removeAll { $0.id == failure.id }
     }
 
-    private func send(_ action: ConsoleAction) async throws {
-        switch action {
-        case .page(.controller(let controller), let beBack):
-            try await submitBeBack(beBack, forController: controller)
-        case .page(.team(let unit), let beBack):
-            try await pageTeam(unit, beBack: beBack)
-        case .cancelPage(.controller(let controller)):
-            try await removeBeBack(forController: controller)
-        case .cancelPage(.team(let unit)):
-            try await cancelTeamPage(unit)
-        case .acknowledge(let controller):
-            try await ackBeBack(forController: controller)
-        case .moveOnPosition(.controller(let controller), let position):
-            try await moveControllerToOnPosition(controller, position: position)
-        case .moveOnPosition(.team(let unit), let position):
-            try await moveTeamOnPosition(unit, position: position)
-        case .moveOffPosition(.controller(let controller)):
-            try await moveControllerToOnBreak(controller)
-        case .moveOffPosition(.team(let unit)):
-            try await moveTeamOffPosition(unit)
-        case .signIn(let controllers, _):
-            try await signIn(controllers: controllers)
-        case .signOut(let controllers, _):
-            try await signOut(controllers: controllers)
-        case .pairTeam(let ojti, let trainee):
-            try await createTeam(ojti: ojti, trainee: trainee)
-        case .splitTeam(let unit):
-            try await splitTeam(unit)
-        case .assignPlan(let plan, .controller(let controller)):
-            try await assignPlanned(plan, controllerInitials: controller.initials)
-        case .assignPlan(let plan, .team(let unit)):
-            try await assignPlanned(plan, teamId: unit.id)
-        case .adoptPlan(let plan, let controller):
-            try await assignPlanned(plan, controllerInitials: controller.initials, adoptExistingBeBack: true)
-        case .cancelPlan(let plan):
-            try await cancelPlanned(plan)
+    /// Answer a §9.2 prompt; `action` is nil to keep both the page and the plan.
+    func resolve(_ prompt: PlanPrompt, with action: ConsoleAction?) async {
+        planPrompts.removeAll { $0.id == prompt.id }
+        if let action { await perform(action) }
+    }
+
+    private func run(
+        _ action: ConsoleAction, deadline: Date?, checkingBoardFirst: Bool, isRetry: Bool = false
+    ) async -> Bool {
+        guard running.insert(action.id).inserted else { return false }
+        defer { running.remove(action.id) }
+
+        if checkingBoardFirst, let blocked = await reasonNotToSend(action, deadline: deadline, isRetry: isRetry) {
+            return blocked == .alreadyDone
+        }
+        do {
+            try await send(action)
+            boardIsBehind()
+            wasAccepted(action)
+            return true
+        } catch {
+            boardIsBehind()
+            logger.error("\(action.failureTitle): \(error)")
+            let apiError = error as? APIError
+            record(ActionFailure(
+                action: action,
+                reason: apiError?.userMessage ?? "Something went wrong.",
+                code: apiError?.code,
+                outcomeUnknown: apiError?.outcomeUnknown ?? true,
+                date: now(),
+                deadline: deadline
+            ))
+            if apiError?.isTerminal == true { return false }
+            // The server's state decides, not the lost or refused reply.
+            guard await refresh(), standing(of: action) == .done else { return false }
+            return true
         }
     }
 
-    // MARK: - Lookups + writes (each write refetches so the board reflects server truth)
+    private enum Blocked { case alreadyDone, notSent }
+
+    /// Fetch the board before repeating something whose outcome is in doubt. Nil when it is
+    /// still wanted and has not happened.
+    private func reasonNotToSend(_ action: ConsoleAction, deadline: Date?, isRetry: Bool) async -> Blocked? {
+        guard await refresh() else {
+            let earlier = failure(for: action)
+            record(ActionFailure(
+                action: action,
+                reason: "Still no answer from the server, so nothing was sent now. An earlier try may have gone through.",
+                outcomeUnknown: true,
+                date: earlier?.date ?? now(),
+                deadline: deadline
+            ))
+            return .notSent
+        }
+        switch standing(of: action) {
+        case .done:
+            failures.removeAll { $0.id == action.id }
+            return .alreadyDone
+        case .changed:
+            record(ActionFailure(
+                action: action, reason: "Nothing was sent.", outcomeUnknown: false,
+                date: now(), deadline: deadline, boardFetchedSince: true
+            ))
+            return .notSent
+        case .unchanged:
+            // The person can still send a late page on purpose from its own screen.
+            if isRetry, let deadline, now() >= deadline { return .notSent }
+            return nil
+        }
+    }
+
+    private func standing(of action: ConsoleAction) -> ActionStanding {
+        facility.map { action.standing(on: $0) } ?? .unchanged
+    }
+
+    private func record(_ failure: ActionFailure) {
+        failures.removeAll { $0.id == failure.id }
+        failures.insert(failure, at: 0)
+    }
+
+    /// Any fetch already under way may predate the write that just finished.
+    private func boardIsBehind() {
+        oldestUsableFetch = fetchCount + 1
+    }
+
+    private func wasAccepted(_ action: ConsoleAction) {
+        failures.removeAll { $0.id == action.id }
+        promptForPlan(after: action)
+        awaitingBoard.append(action)
+        Task { await refresh() }
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(noticeDelay * 1_000_000_000))
+            notYetOnBoard = awaitingBoard
+        }
+    }
+
+    /// Settle everything that was waiting for a board newer than the last write.
+    private func reconcileWithBoard() {
+        guard let facility else { return }
+        awaitingBoard = []
+        notYetOnBoard = []
+
+        let confirmed = failures.filter { $0.action.standing(on: facility) == .done }.map(\.action)
+        failures.removeAll { confirmed.contains($0.action) }
+        for index in failures.indices { failures[index].boardFetchedSince = true }
+
+        planPrompts.removeAll { prompt in
+            !facility.plannedPositions.contains(prompt.plan)
+                || !prompt.target.members.allSatisfy { getController(withInitials: $0.initials)?.isPaged(prompt.page) == true }
+        }
+        for action in confirmed {
+            promptForPlan(after: action)
+            // One still in flight reports its own outcome.
+            if !running.contains(action.id) { confirmations.send(action) }
+        }
+    }
+
+    private func promptForPlan(after action: ConsoleAction) {
+        guard case .page(let target, let page) = action,
+              let plan = matchingUnassignedPlan(forPosition: page.forPosition) else { return }
+        planPrompts.removeAll { $0.id == plan.id }
+        planPrompts.append(PlanPrompt(plan: plan, target: target, page: page))
+    }
+
+    private func send(_ action: ConsoleAction) async throws {
+        switch action {
+        case .page(.controller(let controller), let beBack):
+            try await api.submitBeBack(
+                initials: controller.initials, time: beBack.stringValue, forPosition: beBack.forPosition
+            )
+        case .page(.team(let unit), let beBack):
+            try await api.pageTeam(id: unit.id, time: beBack.stringValue, forPosition: beBack.forPosition)
+        case .cancelPage(.controller(let controller)):
+            try await api.removeBeBack(initials: controller.initials)
+        case .cancelPage(.team(let unit)):
+            try await api.cancelTeamPage(id: unit.id)
+        case .acknowledge(let controller):
+            try await api.ackBeBack(initials: controller.initials)
+        case .moveOnPosition(.controller(let controller), let position):
+            try await api.moveOnPosition(initials: controller.initials, position: position)
+        case .moveOnPosition(.team(let unit), let position):
+            try await api.moveTeamOnPosition(id: unit.id, position: position)
+        case .moveOffPosition(.controller(let controller)):
+            try await api.moveOffPosition(initials: controller.initials)
+        case .moveOffPosition(.team(let unit)):
+            try await api.moveTeamOffPosition(id: unit.id)
+        case .signIn(let controllers, _):
+            try await api.signIn(initials: controllers.map(\.initials))
+        case .signOut(let controllers, _):
+            try await api.signOut(initials: controllers.map(\.initials))
+        case .pairTeam(let ojti, let trainee):
+            try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
+        case .splitTeam(let unit):
+            try await api.splitTeam(id: unit.id)
+        case .createPlan(let position, let time, _, let overwrite, _):
+            try await api.createPlanned(position: position, time: time, overwrite: overwrite)
+        case .assignPlan(let plan, .controller(let controller)):
+            try await api.assignPlanned(id: plan.id, controllerInitials: controller.initials)
+        case .assignPlan(let plan, .team(let unit)):
+            try await api.assignPlanned(id: plan.id, teamId: unit.id)
+        case .adoptPlan(let plan, let controller, _):
+            try await api.assignPlanned(
+                id: plan.id, controllerInitials: controller.initials, adoptExistingBeBack: true
+            )
+        case .cancelPlan(let plan):
+            try await api.cancelPlanned(id: plan.id)
+        case .sendMessage(let message, let controllers, let attempt):
+            messageResults[attempt] = try await api.sendMessage(
+                messageId: message.id, initials: controllers.map(\.initials)
+            )
+        }
+    }
+
+    // MARK: - Lookups
 
     func getController(withInitials initials: String) -> Controller? {
         allControllers.first { $0.initials == initials }
     }
 
-    private func signIn(controllers: [Controller]) async throws {
-        try await api.signIn(initials: controllers.map { $0.initials })
-        await refresh()
-    }
-
-    private func signOut(controllers: [Controller]) async throws {
-        try await api.signOut(initials: controllers.map { $0.initials })
-        await refresh()
-    }
-
-    private func submitBeBack(_ beBack: BeBack, forController controller: Controller) async throws {
-        try await api.submitBeBack(
-            initials: controller.initials,
-            time: beBack.stringValue,
-            forPosition: beBack.forPosition
-        )
-        await refresh()
-    }
-
-    private func moveControllerToOnPosition(_ controller: Controller, position: String?) async throws {
-        try await api.moveOnPosition(initials: controller.initials, position: position)
-        await refresh()
-    }
-
-    private func moveControllerToOnBreak(_ controller: Controller) async throws {
-        try await api.moveOffPosition(initials: controller.initials)
-        await refresh()
-    }
-
-    private func removeBeBack(forController controller: Controller) async throws {
-        try await api.removeBeBack(initials: controller.initials)
-        await refresh()
-    }
-
-    private func ackBeBack(forController controller: Controller) async throws {
-        try await api.ackBeBack(initials: controller.initials)
-        await refresh()
-    }
-
-    // MARK: - Team writes (R2)
-
-    private func createTeam(ojti: Controller, trainee: Controller) async throws {
-        try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
-        await refresh()
-    }
-
-    private func splitTeam(_ unit: TeamUnit) async throws {
-        try await api.splitTeam(id: unit.team.id)
-        await refresh()
-    }
-
-    private func pageTeam(_ unit: TeamUnit, beBack: BeBack) async throws {
-        try await api.pageTeam(id: unit.team.id, time: beBack.stringValue, forPosition: beBack.forPosition)
-        await refresh()
-    }
-
-    private func cancelTeamPage(_ unit: TeamUnit) async throws {
-        try await api.cancelTeamPage(id: unit.team.id)
-        await refresh()
-    }
-
-    private func moveTeamOnPosition(_ unit: TeamUnit, position: String?) async throws {
-        try await api.moveTeamOnPosition(id: unit.team.id, position: position)
-        await refresh()
-    }
-
-    private func moveTeamOffPosition(_ unit: TeamUnit) async throws {
-        try await api.moveTeamOffPosition(id: unit.team.id)
-        await refresh()
-    }
-
-    // MARK: - Planned-position writes (R2)
-
-    /// Create a plan; a `.conflict` throw means one already exists for the position
-    /// (the caller offers "Overwrite?" and retries with `overwrite: true`).
-    func createPlanned(position: String, time: String, overwrite: Bool) async throws {
-        try await api.createPlanned(position: position, time: time, overwrite: overwrite)
-        await refresh()
-    }
-
-    private func assignPlanned(
-        _ plan: PlannedPosition, controllerInitials: String? = nil, teamId: Int? = nil,
-        adoptExistingBeBack: Bool = false
-    ) async throws {
-        try await api.assignPlanned(
-            id: plan.id, controllerInitials: controllerInitials, teamId: teamId,
-            adoptExistingBeBack: adoptExistingBeBack
-        )
-        await refresh()
-    }
-
-    private func cancelPlanned(_ plan: PlannedPosition) async throws {
-        try await api.cancelPlanned(id: plan.id)
-        await refresh()
-    }
-
-    // MARK: - Canned messages (R2)
-
     func listMessages() async throws -> [CannedMessage] {
         try await api.listMessages()
-    }
-
-    /// Send a canned message; refetch so the board reflects any resulting state, and
-    /// return the per-recipient outcomes for the result screen.
-    func sendMessage(messageId: Int, initials: [String]) async throws -> [SendResult] {
-        let results = try await api.sendMessage(messageId: messageId, initials: initials)
-        await refresh()
-        return results
     }
 
     // MARK: - Utility

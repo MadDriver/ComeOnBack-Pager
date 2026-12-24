@@ -26,8 +26,6 @@ struct SignOutScreen: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "SignOutScreen")
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var pagingVM: PagingViewModel
-    // Initials, not `Controller`s: a poll replaces those, and a changed one would no
-    // longer match its selection.
     @State private var selectedInitials: Set<String> = []
     @State private var attempt = UUID()
     
@@ -67,10 +65,10 @@ struct SignOutScreen: View {
         }
     }
 
-    /// Only what is on screen gets signed out; a selection hidden by the filter is left out.
-    private var signOutAction: ConsoleAction {
-        .signOut(controllers.filter { selectedInitials.contains($0.initials) }, attempt: attempt)
+    private var selection: RosterSelection {
+        RosterSelection(selectedInitials, in: pagingVM.signedIn, visible: controllers)
     }
+    private var signOutAction: ConsoleAction { .signOut(selection.controllers, attempt: attempt) }
 
     var body: some View {
         VStack {
@@ -114,14 +112,13 @@ struct SignOutScreen: View {
                 Button("Cancel", role: .cancel, action: dismissSignOutSheet)
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                Button("Sign out", action: signOutControllers)
+                Button(selection.buttonTitle("Sign out"), action: signOutControllers)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(pagingVM.isRunning(signOutAction)
-                              || controllers.allSatisfy { !selectedInitials.contains($0.initials) })
+                    .disabled(pagingVM.isRunning(signOutAction) || selection.controllers.isEmpty)
             } //HStack
         } // VStack
-        .failureBanners(ownActions: [signOutAction])
+        .actionBanners(ownActions: [signOutAction]) { dismiss() }
     } // Body
     
     func dismissSignOutSheet() {

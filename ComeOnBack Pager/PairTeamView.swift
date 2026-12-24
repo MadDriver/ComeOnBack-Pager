@@ -75,7 +75,7 @@ struct PairTeamView: View {
                 }
                 .padding(.top)
             }
-            .failureBanners(ownActions: [pairAction].compactMap { $0 })
+            .actionBanners(ownActions: [pairAction].compactMap { $0 }) { dismiss() }
             .navigationTitle("Training Teams")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

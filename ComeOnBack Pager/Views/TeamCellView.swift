@@ -17,20 +17,10 @@ struct TeamCellView: View {
 
     var body: some View {
         HStack(spacing: BoardColumns.spacing) {
-            Color.clear.frame(width: BoardColumns.action)
+            Color.clear.frame(width: BoardColumns.action, height: 1)
 
-            HStack(spacing: Spacing.sm) {
-                TeamBadge()
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text(unit.ojti.initials).font(.title3.weight(.bold))
-                    Text("OJTI").font(.caption2).foregroundColor(.secondary).baselineOffset(4)
-                    Text("+").foregroundColor(.secondary)
-                    Text(unit.trainee.initials).font(.title3.weight(.bold))
-                    Text("TRN").font(.caption2).foregroundColor(.secondary).baselineOffset(4)
-                }
-                .lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .controllerColumn()
+            TeamLabel(unit: unit)
+                .controllerColumn()
 
             ZStack {
                 if let beBack = unit.beBack { Text(displayTime(beBack.stringValue)) }
@@ -56,7 +46,8 @@ struct TeamCellView: View {
 
             Spacer(minLength: 0)
         }
-        .frame(height: BoardColumns.rowHeight)
+        .shrinksToFit()
+        .frame(minHeight: BoardColumns.rowHeight)
     }
 }
 
