@@ -110,6 +110,8 @@ struct ControllerLabel: View {
                 Text(name)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    // A long name on one line would shrink until it can't be read.
+                    .lineLimit(2)
             }
         }
         .shrinksToFit()

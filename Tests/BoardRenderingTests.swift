@@ -17,6 +17,10 @@ final class BoardRenderingTests: XCTestCase {
     private var server: StubServer!
     private var window: UIWindow!
 
+    private let boardText = [
+        "10:10", "10:20", "10:30", "WM", "HD", "MW", "GH", "Alexandria", "Kensington", "Messages", "Teams", "Sign out",
+    ]
+
     override func setUp() async throws {
         server = StubServer()
         server.board = BoardJSON.board(
@@ -40,12 +44,12 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     func testBoardAtTheDefaultTextSize() async throws {
-        try await assertReadable(board(), "board-default", at: .large, contains: ["10:10", "10:20", "10:30", "WM", "HD", "MW", "GH"])
+        try await assertReadable(board(), "board-default", at: .large, contains: boardText)
     }
 
     func testBoardAtTheLargestTextSizes() async throws {
-        try await assertReadable(board(), "board-xxxLarge", at: .xxxLarge, contains: ["10:10", "10:20", "10:30", "WM", "HD", "MW", "GH"])
-        try await assertReadable(board(), "board-accessibility5", at: .accessibility5, contains: ["10:10", "10:20", "10:30", "WM", "HD", "MW", "GH"])
+        try await assertReadable(board(), "board-xxxLarge", at: .xxxLarge, contains: boardText)
+        try await assertReadable(board(), "board-accessibility5", at: .accessibility5, contains: boardText)
     }
 
     func testBannersOnTheBoardAndInAScreen() async throws {
@@ -106,5 +110,7 @@ final class BoardRenderingTests: XCTestCase {
         for string in expected {
             XCTAssertTrue(text.contains(string), "\(name): no \(string) in: \(text)", line: line)
         }
+        // Attached to a word: the menu button is itself three dots.
+        XCTAssertNil(text.range(of: #"\w(…|\.\.)"#, options: .regularExpression), "\(name): cut off in: \(text)", line: line)
     }
 }

@@ -108,9 +108,9 @@ struct HomeScreen: View {
                 Text(name)
                     .font(.headline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
             HeaderView()
+                .layoutPriority(1) // the buttons shrink before the clock does
 
             Spacer()
 
@@ -152,6 +152,9 @@ struct HomeScreen: View {
                 Image(systemName: "ellipsis.circle").font(.title2)
             }
         }
+        // Everything here has to share one line, so past this size it would be cut off.
+        .shrinksToFit()
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.sm)
     }
