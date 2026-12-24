@@ -113,7 +113,7 @@ final class BoardRenderingTests: XCTestCase {
 
     // MARK: - The page form's buttons
 
-    func testCancelPageIsClearOfThePageButton() async throws {
+    func testCancelPageIsClearOfTheOtherButtons() async throws {
         let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
         await viewModel.refresh()
         let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
@@ -135,10 +135,19 @@ final class BoardRenderingTests: XCTestCase {
                     XCTFail("\(name): not both buttons in: \(buttons.text)")
                     continue
                 }
-                let gap = max(
-                    page.minX - cancel.maxX, cancel.minX - page.maxX, page.minY - cancel.maxY, cancel.minY - page.maxY
+                let others = ["Page": page].merging(
+                    ["Move on position", "Split team"].compactMap { words in
+                        buttons.frame(where: { $0.contains(words) }).map { (words, $0) }
+                    }, uniquingKeysWith: { first, _ in first }
                 )
-                XCTAssertGreaterThanOrEqual(gap, 16, "\(name): Page \(page), Cancel page \(cancel)")
+                // At half the width the largest text does not leave room for a team's words.
+                if who == "team", how != "half-width-largest-text" { XCTAssertEqual(others.count, 3, "\(name): \(buttons.text)") }
+                for (words, other) in others {
+                    let gap = max(
+                        other.minX - cancel.maxX, cancel.minX - other.maxX, other.minY - cancel.maxY, cancel.minY - other.maxY
+                    )
+                    XCTAssertGreaterThanOrEqual(gap, 16, "\(name): \(words) \(other), Cancel page \(cancel)")
+                }
                 XCTAssertGreaterThanOrEqual(cancel.height, 44, "\(name): too low to tap safely")
             }
         }
