@@ -25,6 +25,10 @@ done &
 trap "kill $! || true" EXIT
 
 xcodegen generate --spec screens.yml
-xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme PagerScreens \
-  -destination "id=$udid" -parallel-testing-enabled NO \
-  -configuration Debug CODE_SIGNING_ALLOWED=NO test
+xcode() {
+  xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme PagerScreens -derivedDataPath build \
+    -destination "id=$udid" -parallel-testing-enabled NO -configuration Debug CODE_SIGNING_ALLOWED=NO "$@"
+}
+xcode build-for-testing
+xcode test-without-building -only-testing:PagerRotate
+xcode test-without-building -only-testing:PagerScreens

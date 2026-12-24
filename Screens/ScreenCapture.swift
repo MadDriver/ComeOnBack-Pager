@@ -50,6 +50,8 @@ final class ScreenCapture: XCTestCase {
         window.rootViewController = UIHostingController(rootView: view.preferredColorScheme(dark ? .dark : .light))
         window.makeKeyAndVisible()
         try await Task.sleep(nanoseconds: 3_000_000_000)
+        let screen = scene.screen.nativeBounds.size, scale = scene.screen.nativeScale
+        XCTAssertEqual(window.bounds.width, max(screen.width, screen.height) / scale, "\(name) is not full screen")
 
         try Data().write(to: folder.appendingPathComponent("\(name).request"))
         let picture = folder.appendingPathComponent("\(name).done").path

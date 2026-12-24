@@ -8,7 +8,7 @@ targets:
     platform: iOS
     sources:
       - path: Screens
-        includes: ["*.swift"]
+        includes: ["ScreenCapture.swift"]
     dependencies:
       - target: ComeOnBack Pager
     settings:
@@ -18,13 +18,30 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "2"
 
+  PagerRotate:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Screens/Rotate
+    dependencies:
+      - target: ComeOnBack Pager
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: co.amalgamated.ComeOnBackPager.Rotate
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "2"
+        TEST_TARGET_NAME: ComeOnBack Pager
+
 schemes:
   PagerScreens:
     build:
       targets:
         ComeOnBack Pager: all
         PagerScreens: [test]
+        PagerRotate: [test]
     test:
       config: Debug
       targets:
+        - PagerRotate
         - PagerScreens
