@@ -30,7 +30,7 @@ enum BoardColumns {
     /// this: left to find their own, they differ by the arrow `List` adds to a row's end.
     static func controller(in width: CGFloat, scale: CGFloat, textSize: DynamicTypeSize) -> CGFloat {
         let others = (action + time + position + plan + status) * scale + spacing * 6
-        let arrow: CGFloat = textSize.isAccessibilitySize ? 44 : 26 // at most; it grows with the text
+        let arrow: CGFloat = textSize.isAccessibilitySize ? 44 : 22 // it grows with the text: 18, 21, at most 40
         let left = width - Spacing.md * 2 - arrow - others
         return min(max(left, controllerMin * scale), controllerMax * scale)
     }
