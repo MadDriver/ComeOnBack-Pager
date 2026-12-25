@@ -45,6 +45,10 @@ xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
   -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
+`./check` runs both CI jobs on this Mac, step by step with times (`./check test` leaves out the
+release build). It needs an iOS 18 simulator runtime, makes its own iPad and deletes it, and says what
+is missing. CI calls the same steps, so change a build flag there, not in `ci.yml`.
+
 Unit tests live in `Tests/` (target `ComeOnBackPagerTests`, hosted in the app, no real
 network). CI (`.github/workflows/ci.yml`) runs them on an iPad simulator with Xcode 16 and
 separately compiles Release for the device SDK with Xcode 26, as `release.yml` does. Both
