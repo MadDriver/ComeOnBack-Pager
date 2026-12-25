@@ -45,13 +45,16 @@ struct MessagesView: View {
                 } else if let messages {
                     picker(messages)
                 } else if let loadError {
-                    VStack {
-                        ContentUnavailableFallback(text: loadError)
+                    VStack(spacing: Spacing.md) {
+                        Text(loadError)
+                            .foregroundColor(.quiet)
+                            .multilineTextAlignment(.center)
                         Button("Try again") { Task { await load() } }
                             .buttonStyle(.bordered)
                             .controlSize(.large)
-                            .padding()
                     }
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableFallback(text: "Loading the messages")
                 }

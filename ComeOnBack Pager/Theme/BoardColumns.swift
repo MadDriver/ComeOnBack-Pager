@@ -154,11 +154,25 @@ struct TeamLabel: View {
 /// The "Plan LC2" badge shared by the controller and team rows: this page fills a plan.
 struct PlanBadge: View {
     let position: String
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        Label("Plan \(position)", systemImage: "calendar")
-            .font(.caption.weight(.semibold))
-            .foregroundColor(.quiet)
-            .shrinksToFit()
+        Group {
+            if textSize.isAccessibilitySize {
+                // No room for the word: the calendar says "plan".
+                VStack(spacing: 0) {
+                    Image(systemName: "calendar")
+                    Text(position)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Plan \(position)")
+            } else {
+                Label("Plan \(position)", systemImage: "calendar")
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundColor(.quiet)
+        .shrinksToFit()
     }
 }
 

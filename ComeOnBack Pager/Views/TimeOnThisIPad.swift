@@ -28,22 +28,36 @@ struct RecallTimeLabel: View {
     /// The time is acknowledged while the position is not, so the row as a whole still waits.
     var acknowledgedAlone = false
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                Text(time)
-                    .font(.title3.weight(.semibold).monospacedDigit())
-                if acknowledgedAlone {
-                    Image(systemName: "checkmark")
-                        .font(.footnote.weight(.bold))
-                        .foregroundColor(.ackGreen)
-                        .accessibilityLabel("acknowledged")
+            // Beside the time, or under it when the text is too large for both in one line.
+            if textSize.isAccessibilitySize {
+                Text(time).font(.title3.weight(.semibold).monospacedDigit())
+                check
+            } else {
+                HStack(spacing: 2) {
+                    Text(time).font(.title3.weight(.semibold).monospacedDigit())
+                    check
                 }
             }
             TimeOnThisIPad(at: at)
                 // Wider than the column, or it would shrink: the gaps beside it are free.
                 .frame(width: BoardColumns.time + BoardColumns.spacing * 2)
                 .padding(.horizontal, -BoardColumns.spacing)
+        }
+    }
+}
+
+extension RecallTimeLabel {
+    @ViewBuilder
+    private var check: some View {
+        if acknowledgedAlone {
+            Image(systemName: "checkmark")
+                .font(.footnote.weight(.bold))
+                .foregroundColor(.ackGreen)
+                .accessibilityLabel("acknowledged")
         }
     }
 }
