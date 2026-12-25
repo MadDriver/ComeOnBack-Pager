@@ -8,16 +8,10 @@
 import SwiftUI
 import OSLog
 
-class DisplaySettings: ObservableObject {
-    /// 24 hours, as on every other screen. A tap on the clock still switches it.
-    @Published var useMilitaryTime = true
-}
-
 struct HomeScreen: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "Home View")
     @EnvironmentObject var sessionStore: SessionStore
     @StateObject private var pagingVM: PagingViewModel
-    @StateObject private var displaySettings = DisplaySettings()
 
     @AppStorage("user_theme") private var userTheme: Theme = .dark
 
@@ -114,7 +108,6 @@ struct HomeScreen: View {
         }
         .environment(\.formClosed, formClosed)
         .environmentObject(pagingVM)
-        .environmentObject(displaySettings)
         .task {
             // Single ~4s ETag-conditional poll of the whole board; auto-cancelled when
             // this screen is torn down (logout / revoke).

@@ -71,6 +71,20 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(withApp.contains("No app, call"), withApp) // the team's chip still names HD
     }
 
+    // MARK: - The clock
+
+    func testTheClockShowsTwentyFourHours() async throws {
+        setIPadZone("America/Denver")
+        defer { restoreIPadZone() }
+        let evening = moment("2026-01-15T21:05:00-07:00")
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { evening })
+        try stage.show(HeaderView(clock: { evening }).environmentObject(viewModel))
+        let text = try await stage.buttons().text
+        XCTAssertTrue(text.contains("21:05"), text)
+        XCTAssertTrue(text.contains("04:05"), text)
+        XCTAssertFalse(text.contains("PM"), text)
+    }
+
     // MARK: - Undo
 
     private func boardWithUndo(_ initials: [String], undoTime: TimeInterval = 600, text: DynamicTypeSize = .large) async throws {
