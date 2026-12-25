@@ -71,6 +71,30 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(withApp.contains("No app, call"), withApp) // the team's chip still names HD
     }
 
+    // MARK: - The 13 inch iPad
+
+    /// Larger while everyone fits; with 13 rows on position and 12 available, the usual
+    /// size, and the last of both lists in view.
+    func testTheBoardIsLargerOnlyWhileEveryoneFits() async throws {
+        func board(_ people: StubResponse) async throws -> PictureButtons {
+            server.board = people
+            let home = HomeScreen(api: server.makeClient(), now: { [now] in now }).environmentObject(session())
+            try stage.show(home, on: .largest)
+            var buttons = try await stage.buttons()
+            for _ in 0..<20 where !buttons.text.contains("AVAILABLE") { buttons = try await stage.buttons() }
+            return buttons
+        }
+        func title(_ buttons: PictureButtons) throws -> CGFloat {
+            try XCTUnwrap(buttons.height(where: { $0.hasPrefix("AVAILABLE") }), buttons.text)
+        }
+        let few = try await board(Invented.main(at: now))
+        let many = try await board(Invented.large(at: now))
+        XCTAssertGreaterThan(try title(few), try title(many) * 1.15, "8 positions and 15 people are not shown larger")
+        for last in ["Blythe Darrow", "Yara Colfax"] {
+            XCTAssertTrue(many.text.contains(last), "\(last) is out of view: \(many.text)")
+        }
+    }
+
     // MARK: - Signing the iPad out
 
     /// It leaves nobody able to page from this iPad, so it asks first and does nothing until answered.

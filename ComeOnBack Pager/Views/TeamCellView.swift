@@ -49,7 +49,9 @@ struct TeamCellView: View {
                 if unit.beBack != nil {
                     if let toCall = unit.stillToCall.first {
                         // The page reaches this one only by phone; the button marks them reached.
-                        ReachedByPhoneButton(controller: toCall, names: true)
+                        ReachedByPhoneButton(
+                            controller: toCall, names: true, other: toCall.initials == unit.ojti.initials ? unit.trainee : unit.ojti
+                        )
                     } else {
                         VStack(spacing: 0) {
                             AckMark(acknowledgement: unit.acknowledgement)

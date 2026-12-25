@@ -21,10 +21,10 @@ enum BoardColumns {
     static let position: CGFloat = 64    // for-position
     static let plan: CGFloat = 110       // "plan: XX" badge
     static let status: CGFloat = 44      // ack / phone
-    static let rowHeight: CGFloat = 56   // minimum; rows grow with the text size
+    static let rowHeight = BoardFit.rowHeight // minimum; rows grow with the text size
     static let spacing = Spacing.md
     /// Vertical gap between row cards.
-    static let rowGap: CGFloat = 3
+    static let rowGap = BoardFit.rowGap
 }
 
 extension View {
@@ -128,8 +128,8 @@ struct ControllerLabel: View {
             HStack(spacing: Spacing.xs) {
                 Text(initials)
                     .font(.title3.weight(.bold))
-                    // The crossed phone gives way, not the initials.
-                    .layoutPriority(1)
+                    // Two letters always fit; beside the crossed phone they would shrink.
+                    .fixedSize()
                 if !hasApp { NoAppMark() }
             }
             if let name, !name.isEmpty {
@@ -272,6 +272,8 @@ struct ReachedByPhoneButton: View {
     let controller: Controller
     /// Under the phone, where the row does not say whom to call: a team's.
     var names = false
+    /// A team's other member, and whether they have acknowledged.
+    var other: Controller?
 
     private var action: ConsoleAction { .acknowledge(controller) }
 
@@ -298,6 +300,13 @@ struct ReachedByPhoneButton: View {
                 if names {
                     Text(controller.initials).font(.caption2.weight(.bold)).shrinksToFit()
                 }
+                if let other {
+                    let done = other.beBack?.acknowledgement == .all
+                    (Text(other.initials + " ") + Text(Image(systemName: done ? "checkmark" : "square")))
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(done ? .ackGreen : .pendingOrange)
+                        .shrinksToFit()
+                }
             }
             .frame(width: BoardColumns.status * scale)
             .frame(minHeight: BoardColumns.rowHeight * scale)
@@ -305,6 +314,9 @@ struct ReachedByPhoneButton: View {
         }
         .buttonStyle(.plain)
         .disabled(acknowledging)
-        .accessibilityLabel("Not acknowledged. Acknowledge for \(controller.initials), reached by phone")
+        .accessibilityLabel(
+            "Not acknowledged. Acknowledge for \(controller.initials), reached by phone"
+                + (other.map { ". \($0.initials): \(($0.beBack?.acknowledgement ?? .nothing).spoken)" } ?? "")
+        )
     }
 }

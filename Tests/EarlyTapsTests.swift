@@ -270,6 +270,40 @@ final class UnderAFingerTests: XCTestCase {
         XCTAssertEqual(reached.acknowledgement, .all)
     }
 
+    /// Neither of the team has the app. Once WM is marked as reached, the same button in the
+    /// same place is HD's: the second tap of a double tap must not mark HD too.
+    func testTheTeamsPhoneButtonChangingHandsChangesTheOrder() async throws {
+        func team(reached: [String]) -> StubResponse {
+            BoardJSON.board(controllers: ["WM", "HD"].map {
+                BoardJSON.controller(
+                    $0, "PAGED_BACK", page: "10:10", for: "LC2", acknowledged: reached.contains($0), hasApp: false
+                )
+            }, teams: [BoardJSON.team(3, "WM", "HD")], version: reached.count + 1)
+        }
+        server.board = team(reached: [])
+        await viewModel.refresh()
+        let first = viewModel.boardOrder
+        let button = try XCTUnwrap(viewModel.teamUnits.first?.stillToCall.first)
+        XCTAssertEqual(button.initials, "WM")
+
+        // The first tap, and the board that answers it.
+        server.board = team(reached: ["WM"])
+        await viewModel.perform(.acknowledge(button))
+        await viewModel.refresh()
+
+        XCTAssertEqual(viewModel.teamUnits.first?.stillToCall.first?.initials, "HD", "The button is HD's now")
+        XCTAssertNotEqual(viewModel.boardOrder, first, "Nothing tells the guard that the button changed hands")
+        XCTAssertEqual(server.writes.map { "\($0.method) \($0.path)" }, ["POST controllers/WM/beback/acknowledge"])
+
+        // The same board again leaves it alone, and HD can be marked after the wait.
+        let second = viewModel.boardOrder
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.boardOrder, second)
+        server.board = team(reached: ["WM", "HD"])
+        await viewModel.perform(.acknowledge(try XCTUnwrap(viewModel.teamUnits.first?.stillToCall.first)))
+        XCTAssertEqual(server.writes.last?.path, "controllers/HD/beback/acknowledge")
+    }
+
     /// A double tap on the X of a failure must not dismiss the next one unread.
     func testDismissingAFailureChangesTheBanners() async throws {
         server.board = BoardJSON.board(controllers: [
@@ -309,5 +343,47 @@ final class UnderAFingerTests: XCTestCase {
         server.board = .offline
         clock.now = clock.now.addingTimeInterval(60)
         XCTAssertEqual(viewModel.bannersShown(planPrompts: true).first, "old board")
+    }
+}
+
+/// The larger board is for a wide screen on which everyone still fits.
+final class BoardFitTests: XCTestCase {
+    /// The 13 inch iPad's lists, below the top bar.
+    private let wide: CGFloat = 1376
+    private let high: CGFloat = 955
+
+    func testEightPositionsAndFifteenPeopleAreShownLarger() {
+        XCTAssertTrue(BoardFit.showsLarger(width: wide, height: high, onPosition: 6, available: 8))
+    }
+
+    func testFifteenPositionsAndTwentyFivePeopleKeepTheUsualSizeSoThatAllFit() {
+        XCTAssertFalse(BoardFit.showsLarger(width: wide, height: high, onPosition: 13, available: 12))
+        // Either list alone is enough.
+        XCTAssertFalse(BoardFit.showsLarger(width: wide, height: high, onPosition: 13, available: 2))
+        XCTAssertFalse(BoardFit.showsLarger(width: wide, height: high, onPosition: 2, available: 12))
+    }
+
+    func testTheLastRowThatFitsDecides() {
+        let row = BoardFit.rowHeight * BoardFit.largerScale + BoardFit.rowGap * 2
+        let rows = Int((high - BoardFit.aboveAvailable) / row)
+        XCTAssertTrue(BoardFit.showsLarger(width: wide, height: high, onPosition: 0, available: rows))
+        XCTAssertFalse(BoardFit.showsLarger(width: wide, height: high, onPosition: 0, available: rows + 1))
+        // A banner takes room from the lists.
+        XCTAssertFalse(BoardFit.showsLarger(width: wide, height: high - row, onPosition: 0, available: rows))
+    }
+
+    func testSmallerIPadsKeepTheUsualSize() {
+        XCTAssertFalse(BoardFit.showsLarger(width: 1194, height: 760, onPosition: 1, available: 1))
+        XCTAssertFalse(BoardFit.showsLarger(width: 1024, height: 690, onPosition: 1, available: 1))
+    }
+
+    /// Nothing but the room and the number of rows decides, so an unchanged board keeps its size.
+    func testTheSameBoardInTheSameRoomAlwaysHasTheSameSize() {
+        for (onPosition, available) in [(6, 8), (13, 12), (11, 11), (12, 11)] {
+            let answers = (0..<5).map { _ in
+                BoardFit.showsLarger(width: wide, height: high, onPosition: onPosition, available: available)
+            }
+            XCTAssertEqual(Set(answers).count, 1)
+        }
     }
 }

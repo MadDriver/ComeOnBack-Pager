@@ -108,18 +108,14 @@ extension ButtonStyle where Self == MainButtonStyle {
     static var main: MainButtonStyle { MainButtonStyle() }
 }
 
-/// One step larger on the 13 inch iPad: the same board, read from further away.
+/// One step larger where `BoardFit` finds room for it: the same board, read from further away.
 enum BoardSize {
-    /// Wider than any 11 inch iPad in landscape.
-    static let wideFrom: CGFloat = 1300
-    static let wideScale: CGFloat = 1.25
-
-    static func scale(forWidth width: CGFloat) -> CGFloat { width >= wideFrom ? wideScale : 1 }
+    static func scale(larger: Bool) -> CGFloat { larger ? BoardFit.largerScale : 1 }
 
     /// Two text sizes up, which is about the same step. Sizes chosen for accessibility
     /// are left as the person set them.
-    static func textSize(_ size: DynamicTypeSize, forWidth width: CGFloat) -> DynamicTypeSize {
-        guard width >= wideFrom, !size.isAccessibilitySize else { return size }
+    static func textSize(_ size: DynamicTypeSize, larger: Bool) -> DynamicTypeSize {
+        guard larger, !size.isAccessibilitySize else { return size }
         let all = DynamicTypeSize.allCases
         guard let index = all.firstIndex(of: size) else { return size }
         return min(all[min(index + 2, all.count - 1)], .xxxLarge)

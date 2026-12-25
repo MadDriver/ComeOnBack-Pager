@@ -63,6 +63,11 @@ struct HomeScreen: View {
                     BoardNotThereYet(noAnswer: pagingVM.errorMessage != nil)
                 } else {
                     GeometryReader { geometry in
+                        // One step larger on the 13 inch iPad, while everyone still fits.
+                        let larger = BoardFit.showsLarger(
+                            width: geometry.size.width, height: geometry.size.height,
+                            onPosition: pagingVM.onPositionItems.count, available: pagingVM.availableItems.count
+                        )
                         HStack(spacing: 0) {
                             // 40/60: the AVAILABLE table no longer stretches to fill its
                             // side, so the left column can afford wider, readable rows.
@@ -72,9 +77,8 @@ struct HomeScreen: View {
                             AvailableView()
                                 .frame(maxWidth: .infinity)
                         } // HStack
-                        // The 13 inch iPad shows the same board one step larger.
-                        .environment(\.boardScale, BoardSize.scale(forWidth: geometry.size.width))
-                        .dynamicTypeSize(BoardSize.textSize(textSize, forWidth: geometry.size.width))
+                        .environment(\.boardScale, BoardSize.scale(larger: larger))
+                        .dynamicTypeSize(BoardSize.textSize(textSize, larger: larger))
                     } // GeoReader
                     .ignoresEarlyTaps(restartingOn: underAFinger)
                 }

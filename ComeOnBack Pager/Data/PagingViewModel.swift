@@ -279,10 +279,15 @@ final class PagingViewModel: ObservableObject {
 
     // MARK: - What lies under a finger
 
-    /// The rows of both lists, top to bottom. While this stays the same a tap aimed at a row
-    /// still lands on that row, whatever else a refresh brought.
+    /// The rows of both lists, top to bottom, and for a team whom its phone button is for.
+    /// While this stays the same a tap aimed at a row or its button still lands where it was
+    /// aimed, whatever else a refresh brought.
     var boardOrder: [String] {
-        onPositionItems.map(\.id) + ["available"] + availableItems.map(\.id)
+        onPositionItems.map(\.id) + ["available"] + availableItems.map { row in
+            // Once the first of two without the app is reached, the button is the other's.
+            guard case .team(let unit, _) = row, let toCall = unit.stillToCall.first else { return row.id }
+            return "\(row.id) call \(toCall.initials)"
+        }
     }
 
     /// The banners `ActionBanners` shows, top to bottom, and which of them offer "Send

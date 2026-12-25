@@ -49,6 +49,11 @@ struct PictureButtons {
         return filledShape(at: Int(box.midX), Int(box.minY) - 3)
     }
 
+    /// How high the words are that match, in points.
+    func height(where matches: (String) -> Bool) -> CGFloat? {
+        words.first(where: { matches($0.text) })?.box.height
+    }
+
     /// How well the words on a button stand out from its fill, as a contrast ratio: the
     /// fill is what lies just above the words, the ink whatever among them differs most.
     func contrast(where matches: (String) -> Bool) -> Double? {
