@@ -28,6 +28,18 @@ struct TeamUnit: Identifiable, Hashable {
     var beBack: BeBack? { ojti.beBack }
     /// The team's board status (both members move in lockstep; read the OJTI's).
     var status: ControllerStatus { ojti.status }
+
+    /// Each of the two acknowledges for themselves, so the team has acknowledged what both have.
+    var acknowledgement: Acknowledgement {
+        min(ojti.beBack?.acknowledgement ?? .nothing, trainee.beBack?.acknowledgement ?? .nothing)
+    }
+
+    /// Who has acknowledged all of the page: "WM", when the other has not. Nil when both
+    /// have or neither has.
+    var onlyAcknowledgedBy: String? {
+        let done = [ojti, trainee].filter { $0.beBack?.acknowledgement == .all }
+        return done.count == 1 ? done[0].initials : nil
+    }
 }
 
 /// A row on the AVAILABLE (right) side: a lone controller, a team, or an unassigned

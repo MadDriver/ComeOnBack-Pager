@@ -9,7 +9,10 @@ struct BeBack: Identifiable, Hashable {
     /// and rendered as-is. Nil when `atTime` is set.
     var sentinel: String?
     var forPosition: String?
-    var acknowledged: Bool
+    /// Each part is acknowledged on its own: a page for another position at the same time
+    /// keeps the time acknowledged.
+    var timeAcknowledged: Bool
+    var positionAcknowledged: Bool
     /// The moment `atTime` means. Nil for a sentinel, and if the server doesn't say.
     var dueAt: Date?
     /// Training-team context, stamped on a paged-back team member's be-back
@@ -31,7 +34,8 @@ struct BeBack: Identifiable, Hashable {
         partnerInitials: String? = nil
     ) {
         self.forPosition = forPosition
-        self.acknowledged = acknowledged
+        self.timeAcknowledged = acknowledged
+        self.positionAcknowledged = acknowledged
         self.training = training
         self.role = role
         self.partnerInitials = partnerInitials
@@ -55,6 +59,25 @@ struct BeBack: Identifiable, Hashable {
 
     /// True only for the ASAP sentinel (kept for `description`).
     var asap: Bool { sentinel == "ASAP" }
+
+    /// Both parts. Setting it sets both.
+    var acknowledged: Bool {
+        get { timeAcknowledged && positionAcknowledged }
+        set { (timeAcknowledged, positionAcknowledged) = (newValue, newValue) }
+    }
+
+    var acknowledgement: Acknowledgement {
+        guard timeAcknowledged else { return .nothing }
+        return positionAcknowledged ? .all : .timeOnly
+    }
+}
+
+/// How much of a page its person has acknowledged.
+enum Acknowledgement: Comparable {
+    case nothing
+    /// The time, but not the position that replaced the one they had seen.
+    case timeOnly
+    case all
 }
 
 // Content equality (the stored `id` is a fresh UUID per decode, so it is excluded: an
@@ -65,7 +88,8 @@ extension BeBack {
             && lhs.sentinel == rhs.sentinel
             && lhs.dueAt == rhs.dueAt
             && lhs.forPosition == rhs.forPosition
-            && lhs.acknowledged == rhs.acknowledged
+            && lhs.timeAcknowledged == rhs.timeAcknowledged
+            && lhs.positionAcknowledged == rhs.positionAcknowledged
             && lhs.training == rhs.training
             && lhs.role == rhs.role
             && lhs.partnerInitials == rhs.partnerInitials
@@ -76,7 +100,8 @@ extension BeBack {
         hasher.combine(sentinel)
         hasher.combine(dueAt)
         hasher.combine(forPosition)
-        hasher.combine(acknowledged)
+        hasher.combine(timeAcknowledged)
+        hasher.combine(positionAcknowledged)
         hasher.combine(training)
         hasher.combine(role)
         hasher.combine(partnerInitials)
@@ -95,6 +120,8 @@ extension BeBack: Decodable {
         case dueAt
         case forPosition
         case acknowledged
+        case timeAcknowledged
+        case positionAcknowledged
         case training
         case role
         case partnerInitials
@@ -121,5 +148,11 @@ extension BeBack: Decodable {
             role: role,
             partnerInitials: partner
         )
+        // An older server sends neither part: then both follow `acknowledged`.
+        if let time = try? v.decode(Bool.self, forKey: .timeAcknowledged),
+           let position = try? v.decode(Bool.self, forKey: .positionAcknowledged) {
+            timeAcknowledged = time
+            positionAcknowledged = time && position
+        }
     }
 }
