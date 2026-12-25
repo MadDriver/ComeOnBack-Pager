@@ -65,7 +65,7 @@ final class URLSessionOAuthClient: OAuthTokenClient, @unchecked Sendable {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": OAuthConfig.clientID,
-        ])
+        ], timeout: APIConfig.requestTimeout) // a request is waiting for it
     }
 
     func revoke(refreshToken: String) async throws {
@@ -85,8 +85,8 @@ final class URLSessionOAuthClient: OAuthTokenClient, @unchecked Sendable {
 
     private static let finalRefusals = ["invalid_grant", "invalid_client", "access_denied", "unauthorized_client"]
 
-    private func tokenRequest(_ params: [String: String]) async throws -> RawTokens {
-        var request = URLRequest(url: OAuthConfig.tokenEndpoint)
+    private func tokenRequest(_ params: [String: String], timeout: TimeInterval = 60) async throws -> RawTokens {
+        var request = URLRequest(url: OAuthConfig.tokenEndpoint, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

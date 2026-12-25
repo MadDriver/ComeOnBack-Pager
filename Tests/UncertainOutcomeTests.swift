@@ -341,6 +341,19 @@ final class UncertainOutcomeTests: XCTestCase {
         XCTAssertEqual(viewModel.failures.map(\.title), ["Pair team failed: AB + CD"])
     }
 
+    func testARefusalOfAnEarlierLoginLeavesTheEnrollmentAlone() async throws {
+        let tokens = MemoryTokenStore()
+        let store = SessionStore(auth: AuthManager(oauth: HangingRevoke(), store: tokens))
+        await store.bootstrap()
+
+        await store.forceLoggedOut(refused: StubTokens.make("earlier"))
+        await store.forceLoggedOut(refused: nil)
+
+        XCTAssertEqual(store.session, .loggedIn(facility: "TST"))
+        XCTAssertNil(store.loginError)
+        XCTAssertNotNil(try tokens.load())
+    }
+
     func testForcedLogoutLeavesTheBoardBeforeTheRevokeReturns() async throws {
         let oauth = HangingRevoke()
         let tokens = MemoryTokenStore()
@@ -348,7 +361,7 @@ final class UncertainOutcomeTests: XCTestCase {
         await store.bootstrap()
         XCTAssertEqual(store.session, .loggedIn(facility: "TST"))
 
-        let logout = Task { await store.forceLoggedOut() }
+        let logout = Task { await store.forceLoggedOut(refused: StubTokens.token) }
         try await Task.sleep(nanoseconds: 300_000_000)
 
         XCTAssertEqual(store.session, .loggedOut)

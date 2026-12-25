@@ -32,8 +32,8 @@ final class SessionStore: ObservableObject {
         onLock: { [weak self] state in
             Task { @MainActor in self?.raiseLock(state) }
         },
-        onForceLogout: { [weak self] in
-            Task { @MainActor in await self?.forceLoggedOut() }
+        onForceLogout: { [weak self] token in
+            Task { @MainActor in await self?.forceLoggedOut(refused: token) }
         }
     )
 
@@ -102,13 +102,13 @@ final class SessionStore: ObservableObject {
 
     /// Unrecoverable 401 / revoked console (403) deep in the network layer — clear and
     /// drop to enrollment. The board goes away with any failed write it was showing, so
-    /// the enrollment screen has to say that the last one may be lost.
-    func forceLoggedOut() async {
+    /// the enrollment screen has to say that the last one may be lost. Does nothing if the
+    /// workstation has been enrolled again since `token` was refused.
+    func forceLoggedOut(refused token: String?) async {
+        guard await auth.clear(refused: token) else { return }
         session = .loggedOut
         appLock = .none
         loginError = "The server signed this workstation out. If you just sent a page or made a change, it may not have gone through."
-        // Last: the revoke can hang for as long as the connection does.
-        await auth.revokeAndClear()
     }
 }
 

@@ -21,6 +21,8 @@ final class RefusedLoginTests: XCTestCase {
     private var store: MemoryTokenStore!
     private var signedOut: Counter!
     private var viewModel: PagingViewModel!
+    /// How long the network has taken so far.
+    private var delay: Counter!
 
     override func setUp() async throws {
         server = StubServer()
@@ -28,9 +30,11 @@ final class RefusedLoginTests: XCTestCase {
         signIn = StubSignIn(answer: .success(RawTokens(accessToken: new, refreshToken: "R2", expiresIn: 3600)))
         store = MemoryTokenStore(StoredTokens(accessToken: old, refreshToken: "R1"))
         signedOut = Counter()
+        delay = Counter()
         let client = server.makeClient(
             auth: AuthManager(oauth: signIn, store: store),
-            onForceLogout: { [signedOut] in signedOut!.add() }
+            onForceLogout: { [signedOut] in signedOut!.add() },
+            now: { [delay] in Date().addingTimeInterval(TimeInterval(delay!.count)) }
         )
         viewModel = PagingViewModel(api: client)
         await viewModel.refresh()
@@ -202,6 +206,41 @@ final class RefusedLoginTests: XCTestCase {
         XCTAssertEqual(signIn.used, ["R1", "R2"], "Before the page, and once it was refused.")
     }
 
+    // MARK: - An answer that takes long
+
+    /// Another console may have cancelled the page by then, and it would go out again.
+    func testAPageIsNotRepeatedOnceTheBoardItWasSentFromIsOld() async throws {
+        server.refusals = [old: unknown]
+        server.onRefusal = { [delay] _ in delay!.add(11) }
+
+        let sent = await pageCD()
+
+        XCTAssertFalse(sent)
+        XCTAssertEqual(server.writes.map(\.token), [old])
+        XCTAssertEqual(try store.load()?.refreshToken, "R2", "The login itself is renewed.")
+        XCTAssertEqual(signedOut.count, 0)
+        let failure = try XCTUnwrap(viewModel.failures.first)
+        XCTAssertFalse(failure.outcomeUnknown, "It was refused, so it did not go out.")
+        XCTAssertEqual(viewModel.advice(for: failure), .retry)
+    }
+
+    func testTheBoardIsFetchedAgainHoweverLongItTook() async {
+        server.refusals = [old: unknown]
+        server.onRefusal = { [delay] _ in delay!.add(11) }
+
+        await viewModel.refresh()
+
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(server.boardFetches.suffix(2).map(\.token), [old, new])
+    }
+
+    func testARenewalDoesNotKeepThePersonWaitingLongerThanAnyOtherRequest() async throws {
+        let signInServer = StubServer()
+        let session = signInServer.makeSession(host: OAuthConfig.tokenEndpoint.host!)
+        _ = try? await URLSessionOAuthClient(session: session).refresh(refreshToken: "R1")
+        XCTAssertEqual(signInServer.requests.map(\.timeout), [APIConfig.requestTimeout])
+    }
+
     // MARK: - Enrolled as another console while a request is under way
 
     private let next = StoredTokens(accessToken: StubTokens.make("next", account: "2"), refreshToken: "R9")
@@ -221,6 +260,18 @@ final class RefusedLoginTests: XCTestCase {
             XCTAssertEqual(try store.load(), next)
             XCTAssertEqual(viewModel.failures.last?.outcomeUnknown, false, "It was refused, so it did not go out.")
         }
+    }
+
+    func testARevokedConsoleDoesNotEndTheNextEnrollment() async throws {
+        server.refusals = [old: .error(403, code: "forbidden", message: "No.")]
+        server.onRefusal = { [store, next] _ in try? store!.save(next) }
+
+        let sent = await pageCD()
+
+        XCTAssertFalse(sent)
+        XCTAssertEqual(signedOut.count, 0)
+        XCTAssertEqual(try store.load(), next)
+        XCTAssertEqual(server.boardFetches.last?.token, next.accessToken, "The board goes on.")
     }
 
     func testARenewalThatOutlivesItsEnrollmentLeavesTheNextOneAlone() async throws {
@@ -305,5 +356,5 @@ private final class Counter: @unchecked Sendable {
     private var value = 0
 
     var count: Int { lock.withLock { value } }
-    func add() { lock.withLock { value += 1 } }
+    func add(_ amount: Int = 1) { lock.withLock { value += amount } }
 }

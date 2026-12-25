@@ -185,6 +185,20 @@ actor AuthManager {
         }
     }
 
+    /// Clear the login whose access token the server refused, nil if there was none. False,
+    /// and nothing happens, if another one is stored by now.
+    func clear(refused token: String?) -> Bool {
+        let current = try? store.load()
+        if let current, current.accessToken != token { return false }
+        try? store.clear()
+        startNewGeneration()
+        if let current {
+            // Not awaited: it can hang for as long as the connection does.
+            Task { try? await oauth.revoke(refreshToken: current.refreshToken) }
+        }
+        return true
+    }
+
     // MARK: - Helpers
 
     private func startNewGeneration() {
