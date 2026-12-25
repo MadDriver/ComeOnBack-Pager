@@ -153,6 +153,19 @@ final class UndoTests: XCTestCase {
         XCTAssertEqual(viewModel.failures.count, 1)
     }
 
+    /// Off position all the same, but not by this tap.
+    func testNoUndoForSomebodyWhomAnotherConsolePagedFirst() async throws {
+        server.board = board(taOn)
+        await viewModel.refresh()
+        let paged = board(BoardJSON.controller("TA", "PAGED_BACK", page: "10:20", for: "LC2", minute: 31))
+        server.onWrite = { [server] in server!.board = paged }
+        server.write = .error(409, code: "paged_since", message: "TA has since been paged for LC2. Nobody was moved.")
+        let ta = try XCTUnwrap(viewModel.getController(withInitials: "TA"))
+        await viewModel.perform(.moveOffPosition(.controller(ta)))
+        XCTAssertEqual(status("TA"), .PAGED_BACK)
+        XCTAssertEqual(viewModel.undoOffers, [])
+    }
+
     func testUndoIsOfferedAlsoIfOnlyTheReplyToTheMoveWasLost() async throws {
         server.board = board(taOn)
         await viewModel.refresh()

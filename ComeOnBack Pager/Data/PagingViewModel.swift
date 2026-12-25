@@ -422,7 +422,8 @@ final class PagingViewModel: ObservableObject {
             if apiError?.isTerminal == true { return false }
             // The server's state decides, not the lost or refused reply.
             guard await refresh(), standing(of: action) == .done else { return false }
-            offerUndo(of: action, from: before)
+            // After a refusal it was somebody else who took them off.
+            if outcomeUnknown { offerUndo(of: action, from: before) }
             return true
         }
     }
