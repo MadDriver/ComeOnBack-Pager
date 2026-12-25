@@ -24,6 +24,8 @@ enum ISO8601Time {
         guard let string else { return nil }
         return plain.date(from: string) ?? fractional.date(from: string)
     }
+
+    static func string(from date: Date) -> String { plain.string(from: date) }
 }
 
 extension Date {

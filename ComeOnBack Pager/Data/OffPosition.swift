@@ -38,8 +38,14 @@ struct OffPosition: Hashable {
         "\(was.names) \(was.members.count == 1 ? "is" : "are") off \(position ?? "position")"
     }
 
-    /// The server counts the time on position from when they are put back.
-    var consequence: String { "If you undo, the time on \(position ?? "position") starts again." }
+    /// Whose time on position isn't the one from before, now that this board shows all of them
+    /// back. An older server doesn't know `since` and starts it again.
+    func timeStartedAgain(on board: Facility) -> [String] {
+        was.members.filter { member in
+            guard let before = member.atTime, let after = board.current(member)?.atTime else { return false }
+            return abs(after.timeIntervalSince(before)) >= 1
+        }.map(\.initials)
+    }
 }
 
 /// "TA is off MO1", for the few seconds in which one tap undoes it.
@@ -48,6 +54,23 @@ struct UndoOffer: Identifiable, Equatable {
     var off: OffPosition
 
     var action: ConsoleAction { .putBack(off) }
+}
+
+/// "TA is back on MO1", but not with the time from before.
+struct RestartedTime: Identifiable, Equatable {
+    let id = UUID()
+    let off: OffPosition
+    let whose: [String]
+
+    var title: String {
+        "\(off.was.names) \(off.was.members.count == 1 ? "is" : "are") back on \(off.position ?? "position")"
+    }
+
+    /// "The time on MO1 started again", with a name if it is only one of two.
+    var detail: String {
+        "The time on \(off.position ?? "position") started again"
+            + (whose.count < off.was.members.count ? " for \(whose.joined(separator: " and "))." : ".")
+    }
 }
 
 extension Facility {

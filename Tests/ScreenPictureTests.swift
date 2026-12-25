@@ -96,6 +96,14 @@ final class ScreenPictureTests: XCTestCase {
             try await stage.keep(name)
         }
         try await show(["OP"], "board-undo-dark-1024")
+        for scheme in [ColorScheme.dark, .light] {
+            UserDefaults.standard.set(scheme == .dark ? "Dark" : "Light", forKey: "user_theme")
+            let viewModel = try await Invented.puttingBackOP(keepingTheTime: false, at: now, server: server)
+            let home = HomeScreen(viewModel: viewModel)
+                .environmentObject(SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore())))
+            try stage.show(home, on: .smallest, scheme: scheme)
+            try await stage.keep("board-undo-time-\(scheme == .dark ? "dark" : "light")-1024")
+        }
         try await show(["OP"], "board-undo-light-1024", scheme: .light)
         try await show(["OP", "RT"], "board-undo-two-dark-1024")
         try await show(["OP", "RT"], "board-undo-two-light-1024", scheme: .light)
@@ -368,6 +376,22 @@ enum Invented {
             await viewModel.refresh()
             server.onWrite = nil
         }
+        return viewModel
+    }
+
+    /// `main` after OP was taken off LC1 and put back with Undo.
+    @MainActor
+    static func puttingBackOP(keepingTheTime: Bool, at now: Date, server: StubServer) async throws -> PagingViewModel {
+        let viewModel = try await takingOff(["OP"], at: now, server: server)
+        guard case .http(let status, let json, _) = main(at: now) else { throw XCTSkip("unreachable") }
+        let on = person("OP", "Odell Prewitt", "ON_POSITION", minutes: 64, at: now, on: "LC1")
+        let again = person("OP", "Odell Prewitt", "ON_POSITION", minutes: 0, at: now, on: "LC1")
+        let back = keepingTheTime ? json : json.replacingOccurrences(of: on, with: again)
+        XCTAssertEqual(back == json, keepingTheTime)
+        server.onWrite = { [server] in server.board = .http(status, back) }
+        await viewModel.undo(try XCTUnwrap(viewModel.undoOffers.first))
+        await viewModel.refresh()
+        server.onWrite = nil
         return viewModel
     }
 

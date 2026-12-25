@@ -131,10 +131,13 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "controllers/\(pathSafe(initials))/beback", method: "DELETE")
     }
 
-    /// `POST /controllers/{initials}/position {position?, seen?}` — move on position. With
-    /// `seen`, the `rev` of each person as the board showed them: 409 `changed` if one differs.
-    func moveOnPosition(initials: String, position: String?, seen: [String: String]? = nil) async throws {
-        let body = positionBody(position, seen: seen)
+    /// `POST /controllers/{initials}/position {position?, seen?, since?}` — move on position.
+    /// With `seen`, the `rev` of each person as the board showed them: 409 `changed` if one
+    /// differs. With `since`, their time there counts from then instead of now.
+    func moveOnPosition(
+        initials: String, position: String?, seen: [String: String]? = nil, since: Date? = nil
+    ) async throws {
+        let body = positionBody(position, seen: seen, since: since.map(ISO8601Time.string))
         _ = try await send(path: "controllers/\(pathSafe(initials))/position", method: "POST", body: body)
     }
 
@@ -155,11 +158,12 @@ final class APIClient: @unchecked Sendable {
         )
     }
 
-    /// Older servers ignore `seen`.
-    private func positionBody(_ position: String?, seen: [String: String]?) -> [String: Any] {
+    /// Older servers ignore `seen` and `since`.
+    private func positionBody(_ position: String?, seen: [String: String]?, since: Any?) -> [String: Any] {
         var body: [String: Any] = [:]
         if let position { body["position"] = position }
         if let seen { body["seen"] = ["people": seen] }
+        if let since { body["since"] = since }
         return body
     }
 
@@ -206,9 +210,12 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "teams/\(id)/beback", method: "DELETE")
     }
 
-    /// `POST /teams/{id}/position {position?, seen?}` — move both members on position.
-    func moveTeamOnPosition(id: Int, position: String?, seen: [String: String]? = nil) async throws {
-        let body = positionBody(position, seen: seen)
+    /// `POST /teams/{id}/position {position?, seen?, since?}` — move both members on position.
+    /// `since` is by initials: they may have been paired while on position already.
+    func moveTeamOnPosition(
+        id: Int, position: String?, seen: [String: String]? = nil, since: [String: Date]? = nil
+    ) async throws {
+        let body = positionBody(position, seen: seen, since: since?.mapValues(ISO8601Time.string))
         _ = try await send(path: "teams/\(id)/position", method: "POST", body: body)
     }
 

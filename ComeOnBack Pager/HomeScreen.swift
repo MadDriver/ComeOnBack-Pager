@@ -48,7 +48,8 @@ struct HomeScreen: View {
         let covers = [signInViewIsActive, signOutViewIsActive, messagesViewIsActive, pairTeamViewIsActive,
                       planViewIsActive, changeTheme, askingToSignOutThisIPad]
         return ["\(bannersHeight)", "\(formsClosed)"] + covers.map { $0 ? "open" : "closed" }
-            + pagingVM.undoOffers.map(\.id.uuidString) + pagingVM.boardOrder
+            + pagingVM.undoOffers.map(\.id.uuidString) + pagingVM.restartedTimes.map(\.id.uuidString)
+            + pagingVM.boardOrder
     }
 
     private func formClosed() { formsClosed += 1 }

@@ -149,7 +149,7 @@ struct BannerStrip<Buttons: View>: View {
     let color: Color?
     let icon: String
     let title: String
-    let detail: String
+    var detail: String? = nil
     var buttonsBelow = false
     /// All the banners on screen, top to bottom.
     let shown: [String]
@@ -165,9 +165,11 @@ struct BannerStrip<Buttons: View>: View {
 
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text(title).font(.headline)
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.quiet)
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.quiet)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

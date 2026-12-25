@@ -105,7 +105,7 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(without.text.contains("Undo"), without.text)
         try await boardWithUndo(["OP"])
         let with = try await stage.buttons()
-        for words in ["OP is off LC1", "If you undo, the time on LC1 starts again", "Undo"] {
+        for words in ["OP is off LC1", "Undo"] {
             XCTAssertTrue(with.text.contains(words), "no \(words) in: \(with.text)")
         }
         for words in ["ON POSITION", "AVAILABLE", "Rhea Tolland", "Kit Ellery", "Quill Underhay", "Emery Fallon"] {
@@ -114,6 +114,23 @@ final class ScreenLooksTests: XCTestCase {
             XCTAssertEqual(before.midX, after.midX, accuracy: 3, words)
             XCTAssertEqual(before.midY, after.midY, accuracy: 3, words)
         }
+    }
+
+    /// Only once they are back, and only if an older server didn't keep it.
+    func testATimeThatStartedAgainIsSaidOnTheBoard() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let viewModel = try await Invented.puttingBackOP(keepingTheTime: false, at: now, server: server)
+            try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), text: size)
+            let text = try await stage.buttons().text
+            XCTAssertTrue(text.contains("OP is back on LC1"), "\(size): \(text)")
+            XCTAssertTrue(text.contains("started again"), "\(size): \(text)")
+            XCTAssertFalse(text.contains("Undo"), "\(size): \(text)")
+        }
+        let kept = try await Invented.puttingBackOP(keepingTheTime: true, at: now, server: server)
+        try stage.show(HomeScreen(viewModel: kept).environmentObject(session()))
+        let text = try await stage.buttons().text
+        XCTAssertFalse(text.contains("is back on"), text)
+        XCTAssertFalse(text.contains("started again"), text)
     }
 
     func testEachUndoNamesWhomItIsFor() async throws {

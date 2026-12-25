@@ -30,6 +30,8 @@ final class PagingViewModel: ObservableObject {
     @Published private(set) var planPrompts: [PlanPrompt] = []
     /// Whoever was just taken off position and can still be put back, the latest first.
     @Published private(set) var undoOffers: [UndoOffer] = []
+    /// Whoever was put back, but by a server that started their time on position again.
+    @Published private(set) var restartedTimes: [RestartedTime] = []
     /// Ids of the writes awaiting an answer.
     @Published private var running: Set<String> = []
     /// Per-recipient outcomes of the messages sent, by the sending screen's attempt.
@@ -453,6 +455,20 @@ final class PagingViewModel: ObservableObject {
         }
     }
 
+    /// After an Undo, say so if the board shows that the time from before wasn't kept.
+    private func noteRestartedTime(after action: ConsoleAction) {
+        guard case .putBack(let off) = action, let facility, action.standing(on: facility) == .done,
+              !restartedTimes.contains(where: { $0.off.was == off.was }) else { return }
+        let whose = off.timeStartedAgain(on: facility)
+        guard !whose.isEmpty else { return }
+        let restarted = RestartedTime(off: off, whose: whose)
+        restartedTimes.insert(restarted, at: 0)
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64((undoTime ?? Self.standardUndoTime) * 1_000_000_000))
+            restartedTimes.removeAll { $0.id == restarted.id }
+        }
+    }
+
     private enum Blocked { case alreadyDone, notSent }
 
     /// Fetch the board before repeating something whose outcome is in doubt, or before acting
@@ -479,6 +495,7 @@ final class PagingViewModel: ObservableObject {
         switch standing(of: action) {
         case .done:
             failures.removeAll { $0.id == action.id }
+            noteRestartedTime(after: action) // another console put them back
             return .alreadyDone
         case .changed:
             // An earlier try whose reply was lost may have gone out before this changed.
@@ -524,6 +541,7 @@ final class PagingViewModel: ObservableObject {
     private func wasAccepted(_ action: ConsoleAction) {
         failures.removeAll { $0.id == action.id }
         undoOffers.removeAll { $0.action.id == action.id } // moved again since, or put back
+        restartedTimes.removeAll { ConsoleAction.putBack($0.off).id == action.id }
         promptForPlan(after: action)
         awaitingBoard.append(action)
         Task { await refresh() }
@@ -536,6 +554,7 @@ final class PagingViewModel: ObservableObject {
     /// Settle everything that was waiting for a board newer than the last write.
     private func reconcileWithBoard() {
         guard let facility else { return }
+        awaitingBoard.forEach(noteRestartedTime)
         awaitingBoard = []
         notYetOnBoard = []
         for index in undoOffers.indices { undoOffers[index].off.settle(on: facility) }
@@ -550,6 +569,7 @@ final class PagingViewModel: ObservableObject {
         }
         for action in confirmed {
             promptForPlan(after: action)
+            noteRestartedTime(after: action)
             // One still in flight reports its own outcome.
             if !running.contains(action.id) { confirmations.send(action) }
         }
@@ -593,11 +613,13 @@ final class PagingViewModel: ObservableObject {
             // The board was looked at a moment ago. `seen` lets the server refuse if one of
             // them has changed even since then.
             let seen = revs(of: off.was.members)
+            // Their time on position goes on. An older server starts it again: `noteRestartedTime`.
             switch off.was {
             case .controller(let controller):
-                try await api.moveOnPosition(initials: controller.initials, position: off.position, seen: seen)
+                try await api.moveOnPosition(initials: controller.initials, position: off.position, seen: seen, since: controller.atTime)
             case .team(let unit):
-                try await api.moveTeamOnPosition(id: unit.id, position: off.position, seen: seen)
+                let since = [unit.ojti, unit.trainee].reduce(into: [:]) { $0[$1.initials] = $1.atTime }
+                try await api.moveTeamOnPosition(id: unit.id, position: off.position, seen: seen, since: since)
             }
         case .signIn(let controllers, _):
             try await api.signIn(initials: controllers.map(\.initials))

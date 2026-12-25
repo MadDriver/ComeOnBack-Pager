@@ -79,16 +79,54 @@ final class UndoTests: XCTestCase {
         XCTAssertEqual(server.writes.map(\.line), ["DELETE controllers/TA/position"], "Nothing waits for the five seconds")
         let offer = try onlyOffer()
         XCTAssertEqual(offer.off.title, "TA is off MO1")
-        XCTAssertEqual(offer.off.consequence, "If you undo, the time on MO1 starts again.")
 
         nextWriteLeads(to: board(taOn, wmFree))
         await viewModel.undo(offer)
 
         XCTAssertEqual(server.writes.last?.line, "POST controllers/TA/position")
-        XCTAssertEqual(server.writes.last?.body, ["position": "MO1", "seen": ["people": ["TA": "ta-off"]]])
+        XCTAssertEqual(server.writes.last?.body, [
+            "position": "MO1", "seen": ["people": ["TA": "ta-off"]], "since": "2026-01-01T10:00:00Z",
+        ])
         XCTAssertEqual(viewModel.undoOffers, [])
         XCTAssertEqual(viewModel.failures, [])
         try await waitUntil { status("TA") == .ON_POSITION }
+        XCTAssertEqual(viewModel.restartedTimes, [], "The time went on, so nothing is said about it")
+    }
+
+    /// An older server ignores `since`.
+    func testATimeThatStartedAgainIsSaid() async throws {
+        viewModel = makeViewModel(undoTime: 0.5)
+        try await takeOffTA()
+        nextWriteLeads(to: board(BoardJSON.controller("TA", "ON_POSITION", on: "MO1", minute: 31), wmFree))
+        await viewModel.undo(try onlyOffer())
+        try await waitUntil { !viewModel.restartedTimes.isEmpty }
+        let said = try XCTUnwrap(viewModel.restartedTimes.first)
+        XCTAssertEqual(said.title, "TA is back on MO1")
+        XCTAssertEqual(said.detail, "The time on MO1 started again.")
+        XCTAssertEqual(viewModel.failures, [])
+        try await waitUntil { viewModel.restartedTimes.isEmpty }
+    }
+
+    /// Nothing is said before the board shows them back, and it is said once.
+    func testATimeThatStartedAgainIsSaidAlsoIfTheReplyWasLost() async throws {
+        try await takeOffTA()
+        server.write = .offline
+        await viewModel.undo(try onlyOffer())
+        XCTAssertEqual(viewModel.failures.count, 1)
+        XCTAssertEqual(viewModel.restartedTimes, [])
+        server.board = board(BoardJSON.controller("TA", "ON_POSITION", on: "MO1", minute: 31), wmFree)
+        await viewModel.refresh()
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.failures, [])
+        XCTAssertEqual(viewModel.restartedTimes.map(\.title), ["TA is back on MO1"])
+    }
+
+    func testNothingIsSaidOfTheTimeOnceSomebodyMovedThemElsewhere() async throws {
+        try await takeOffTA()
+        nextWriteLeads(to: board(BoardJSON.controller("TA", "ON_POSITION", on: "LC2", minute: 32), wmFree))
+        await viewModel.undo(try onlyOffer())
+        try await waitUntil { status("TA") == .ON_POSITION }
+        XCTAssertEqual(viewModel.restartedTimes, [])
     }
 
     func testTheBoardIsLookedAtRightBeforePuttingThemBack() async throws {
@@ -108,15 +146,18 @@ final class UndoTests: XCTestCase {
         XCTAssertEqual(offer.action.summary, "Put TA back on position")
         await viewModel.undo(offer)
         XCTAssertEqual(server.writes.last?.line, "POST controllers/TA/position")
-        XCTAssertEqual(server.writes.last?.body, [:])
+        XCTAssertEqual(server.writes.last?.body, ["since": "2026-01-01T10:00:00Z"])
     }
 
-    func testATeamGoesBackAsOne() async throws {
+    /// They were paired while on position, so each has a time of their own.
+    func testATeamGoesBackAsOneWithTheirOwnTimesAndRoles() async throws {
         let team = BoardJSON.team(3, "WM", "HD")
-        func pair(_ status: String, on position: String?, minute: Int) -> [String] {
-            ["WM", "HD"].map { BoardJSON.controller($0, status, on: position, minute: minute, rev: "\($0)-\(minute)") }
+        func pair(_ status: String, on position: String?, minute: Int, hdMinute: Int? = nil) -> [String] {
+            [BoardJSON.controller("WM", status, on: position, minute: minute, rev: "WM-\(minute)"),
+             BoardJSON.controller("HD", status, on: position, minute: hdMinute ?? minute, rev: "HD-\(minute)")]
         }
-        server.board = BoardJSON.board(controllers: pair("ON_POSITION", on: "MO1", minute: 0), teams: [team])
+        let on = BoardJSON.board(controllers: pair("ON_POSITION", on: "MO1", minute: 0, hdMinute: 12), teams: [team])
+        server.board = on
         await viewModel.refresh()
         nextWriteLeads(to: BoardJSON.board(controllers: pair("AVAILABLE", on: nil, minute: 30), teams: [team]))
         await viewModel.perform(.moveOffPosition(.team(try XCTUnwrap(viewModel.teamUnits.first))))
@@ -124,12 +165,43 @@ final class UndoTests: XCTestCase {
         let offer = try onlyOffer()
         XCTAssertEqual(offer.off.title, "WM and HD are off MO1")
 
+        nextWriteLeads(to: on)
         await viewModel.undo(offer)
 
         XCTAssertEqual(server.writes.map(\.line), ["DELETE teams/3/position", "POST teams/3/position"])
         XCTAssertEqual(server.writes.last?.body, [
             "position": "MO1", "seen": ["people": ["WM": "WM-30", "HD": "HD-30"]],
+            "since": ["WM": "2026-01-01T10:00:00Z", "HD": "2026-01-01T10:12:00Z"],
         ])
+        try await waitUntil { status("WM") == .ON_POSITION }
+        let unit = try XCTUnwrap(viewModel.teamUnits.first)
+        XCTAssertEqual([unit.ojti.initials, unit.trainee.initials], ["WM", "HD"])
+        XCTAssertEqual(viewModel.restartedTimes, [])
+    }
+
+    func testATeamWhoseTimeStartedAgain() async throws {
+        let team = BoardJSON.team(3, "WM", "HD")
+        let wm = BoardJSON.controller("WM", "ON_POSITION", on: "MO1")
+        let cases = [(0, "The time on MO1 started again for HD."), (31, "The time on MO1 started again.")]
+        for (wmMinute, detail) in cases {
+            try await setUp()
+            server.board = board(wm, BoardJSON.controller("HD", "ON_POSITION", on: "MO1"), teams: [team])
+            await viewModel.refresh()
+            nextWriteLeads(to: board(
+                BoardJSON.controller("WM", "AVAILABLE", minute: 30), BoardJSON.controller("HD", "AVAILABLE", minute: 30),
+                teams: [team]
+            ))
+            await viewModel.perform(.moveOffPosition(.team(try XCTUnwrap(viewModel.teamUnits.first))))
+            try await waitUntil { status("WM") == .AVAILABLE }
+            nextWriteLeads(to: board(
+                BoardJSON.controller("WM", "ON_POSITION", on: "MO1", minute: wmMinute),
+                BoardJSON.controller("HD", "ON_POSITION", on: "MO1", minute: 31), teams: [team]
+            ))
+            await viewModel.undo(try onlyOffer())
+            try await waitUntil { !viewModel.restartedTimes.isEmpty }
+            XCTAssertEqual(viewModel.restartedTimes.map(\.title), ["WM and HD are back on MO1"])
+            XCTAssertEqual(viewModel.restartedTimes.map(\.detail), [detail])
+        }
     }
 
     /// The server puts a team on one position, so Undo could not restore this.
