@@ -238,6 +238,64 @@ final class UndoTests: XCTestCase {
         XCTAssertEqual(viewModel.undoOffers, [])
     }
 
+    // MARK: - A board that was old already when they were taken off
+
+    private let changed = StubResponse.error(
+        409, code: "changed", message: "Changed since your board was last updated: TA. Nothing was done."
+    )
+
+    /// Another console has moved TA to LC2, and this one still shows MO1.
+    func testNobodyIsTakenOffAPositionThatThisBoardDoesNotShow() async throws {
+        server.board = board(BoardJSON.controller("TA", "ON_POSITION", on: "MO1", rev: "ta-mo1"))
+        await viewModel.refresh()
+        let onLC2 = board(BoardJSON.controller("TA", "ON_POSITION", on: "LC2", minute: 31, rev: "ta-lc2"))
+        server.onWrite = { [server] in server!.board = onLC2 }
+        server.write = changed
+        let ta = try XCTUnwrap(viewModel.getController(withInitials: "TA"))
+        await viewModel.perform(.moveOffPosition(.controller(ta)))
+
+        XCTAssertEqual(server.writes.map(\.line), ["DELETE controllers/TA/position"])
+        XCTAssertEqual(server.writes.last?.body, ["seen": ["people": ["TA": "ta-mo1"]]])
+        XCTAssertEqual(viewModel.undoOffers, [])
+        let failure = try XCTUnwrap(viewModel.failures.first)
+        XCTAssertEqual(failure.title, "Not done: move TA off position")
+        XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+        XCTAssertEqual(status("TA"), .ON_POSITION)
+    }
+
+    func testNorIsATeam() async throws {
+        let team = BoardJSON.team(3, "WM", "HD")
+        func pair(on position: String) -> StubResponse {
+            board(BoardJSON.controller("WM", "ON_POSITION", on: position, rev: "wm-\(position)"),
+                  BoardJSON.controller("HD", "ON_POSITION", on: position, rev: "hd-\(position)"), teams: [team])
+        }
+        server.board = pair(on: "MO1")
+        await viewModel.refresh()
+        let onLC2 = pair(on: "LC2")
+        server.onWrite = { [server] in server!.board = onLC2 }
+        server.write = changed
+        await viewModel.perform(.moveOffPosition(.team(try XCTUnwrap(viewModel.teamUnits.first))))
+
+        XCTAssertEqual(server.writes.map(\.line), ["DELETE teams/3/position"])
+        XCTAssertEqual(server.writes.last?.body, ["seen": ["people": ["WM": "wm-MO1", "HD": "hd-MO1"]]])
+        XCTAssertEqual(viewModel.undoOffers, [])
+        XCTAssertEqual(viewModel.advice(for: try XCTUnwrap(viewModel.failures.first)), .boardChanged)
+    }
+
+    /// Another console moved TA to LC2 and off again. The server then accepts a move off, does
+    /// nothing, and leaves TA out of `seen`.
+    func testNoUndoForSomebodyWhoWasOffAlready() async throws {
+        server.board = board(BoardJSON.controller("TA", "ON_POSITION", on: "MO1", rev: "ta-mo1"))
+        await viewModel.refresh()
+        nextWriteLeads(to: board(BoardJSON.controller("TA", "AVAILABLE", minute: 31, rev: "ta-later")))
+        server.write = .http(200, #"{"seen":{"people":{}}}"#)
+        let ta = try XCTUnwrap(viewModel.getController(withInitials: "TA"))
+        let done = await viewModel.perform(.moveOffPosition(.controller(ta)))
+        XCTAssertTrue(done)
+        XCTAssertEqual(viewModel.undoOffers, [])
+        XCTAssertEqual(viewModel.failures, [])
+    }
+
     func testUndoIsOfferedAlsoIfOnlyTheReplyToTheMoveWasLost() async throws {
         server.board = board(taOn)
         await viewModel.refresh()
@@ -361,6 +419,54 @@ final class UndoTests: XCTestCase {
 
         XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: put TA back on MO1"])
         XCTAssertEqual(try explanation(), "No answer from the server, so nothing was sent.")
+    }
+
+    /// TA is taken off MO1, the connection goes before the board shows it, and Undo fails.
+    private func undoWithoutASingleBoardSince(_ answer: StubResponse, rev: String?) async throws -> ActionFailure {
+        server.board = board(BoardJSON.controller("TA", "ON_POSITION", on: "MO1", rev: rev))
+        await viewModel.refresh()
+        server.board = .offline
+        server.write = answer
+        let ta = try XCTUnwrap(viewModel.getController(withInitials: "TA"))
+        await viewModel.perform(.moveOffPosition(.controller(ta)))
+        await viewModel.undo(try onlyOffer())
+        XCTAssertEqual(server.writes.count, 1)
+        let failure = try XCTUnwrap(viewModel.failures.first)
+        XCTAssertEqual(viewModel.advice(for: failure), .retry)
+        return failure
+    }
+
+    /// Meanwhile another console put TA on LC2 and took them off again, so TA is available,
+    /// just as after the move.
+    func testTryingAgainNeverUndoesATurnThatThisIPadHasNotSeen() async throws {
+        let answer = StubResponse.http(200, #"{"seen":{"people":{"TA":"ta-off"}}}"#)
+        let failure = try await undoWithoutASingleBoardSince(answer, rev: "ta-mo1")
+        server.board = board(BoardJSON.controller("TA", "AVAILABLE", minute: 45, rev: "ta-later"))
+        let done = await viewModel.retry(failure)
+        XCTAssertFalse(done)
+        XCTAssertEqual(server.writes.count, 1, "Something was sent")
+        XCTAssertEqual(try explanation(), "Nothing was sent. TA has changed since. Check before doing anything more.")
+
+        // Without such a turn it works, though no board has shown TA off position before.
+        try await setUp()
+        let second = try await undoWithoutASingleBoardSince(answer, rev: "ta-mo1")
+        server.board = board(taOff)
+        let undone = await viewModel.retry(second)
+        XCTAssertTrue(undone)
+        XCTAssertEqual(server.writes.last?.line, "POST controllers/TA/position")
+    }
+
+    /// An older server doesn't say how it left TA.
+    func testTryingAgainIsRefusedIfNobodyCanTellWhetherSomethingChanged() async throws {
+        let failure = try await undoWithoutASingleBoardSince(.ok, rev: nil)
+        server.board = board(BoardJSON.controller("TA", "AVAILABLE", minute: 45))
+        let done = await viewModel.retry(failure)
+        XCTAssertFalse(done)
+        XCTAssertEqual(server.writes.count, 1, "Something was sent")
+        XCTAssertEqual(
+            try explanation(),
+            "Nothing was sent. This iPad can't tell whether TA has changed since. Check before doing anything more."
+        )
     }
 
     func testAnUndoWhoseReplyIsLostIsNotCalledDoneNorNotDone() async throws {

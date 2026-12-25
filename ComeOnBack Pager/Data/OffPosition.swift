@@ -14,14 +14,17 @@ struct OffPosition: Hashable {
     let was: PageTarget
     /// Who else was on that position then. Anybody else there has filled it since.
     let alongside: Set<String>
+    /// Each one's `rev` once they were off. Nil if the server didn't say.
+    let revs: [String: String]?
     /// As the first board after it showed them. Nil until that board is here.
     private(set) var left: PageTarget? = nil
 
     /// Nil unless all of them were on position, and on the same one: a team goes back as one.
-    init?(_ target: PageTarget, on board: Facility) {
+    init?(_ target: PageTarget, on board: Facility, revs: [String: String]? = nil) {
         let members = target.members
         guard members.allSatisfy({ $0.status == .ON_POSITION && $0.position == members[0].position }) else { return nil }
         was = target
+        self.revs = revs
         alongside = members[0].position.map { Set(board.onPosition($0).map(\.initials)) } ?? []
     }
 

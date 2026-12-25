@@ -141,7 +141,7 @@ extension OffPosition {
     /// Why they can't go back without undoing what somebody has done since: "TA has since been
     /// paged for 10:20 LC2", "WM is on MO1 now". Empty while nothing is in the way.
     fileprivate func changes(on board: Facility) -> [String] {
-        var changes = (left?.members ?? was.members.map { $0.offPosition(on: board) }).compactMap { $0.change(on: board) }
+        var changes = changesOfPeople(on: board)
         switch was {
         case .controller(let controller):
             let initials = controller.initials
@@ -160,11 +160,21 @@ extension OffPosition {
         }
         return changes
     }
+
+    private func changesOfPeople(on board: Facility) -> [String] {
+        if let revs {
+            // A turn elsewhere and off again leaves no other trace.
+            return was.members.filter { board.current($0)?.rev != revs[$0.initials] }.map {
+                $0.offPosition(on: board).change(on: board) ?? "\($0.initials) has changed since"
+            }
+        }
+        if let left { return left.members.compactMap { $0.change(on: board) } }
+        return ["This iPad can't tell whether \(was.names) \(was.members.count == 1 ? "has" : "have") changed since"]
+    }
 }
 
 extension Controller {
-    /// Somebody who was on position, as they are once off it. Since when is only known from the
-    /// board, so before the first one after the move any time will do.
+    /// Somebody who was on position, as they are once off it, whenever that was.
     fileprivate func offPosition(on board: Facility) -> Controller {
         var controller = self
         controller.status = .AVAILABLE

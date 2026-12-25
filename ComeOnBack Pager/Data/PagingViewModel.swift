@@ -50,6 +50,8 @@ final class PagingViewModel: ObservableObject {
     /// Those already tapped: they stay until their answer is there.
     private var undoing: Set<UUID> = []
     private var awaitingBoard: [ConsoleAction] = []
+    /// What the server answered to a move off position, by action, until `offerUndo` takes it.
+    private var revsOnceOff: [String: [String: String]] = [:]
 
     // Fetches are numbered in the order they start. One that started before the latest
     // write finished, or before a fetch already shown, carries an older board.
@@ -444,7 +446,11 @@ final class PagingViewModel: ObservableObject {
     }
 
     private func offerUndo(of action: ConsoleAction, from before: Facility?) {
-        guard case .moveOffPosition(let target) = action, let before, var off = OffPosition(target, on: before) else { return }
+        let revs = revsOnceOff.removeValue(forKey: action.id)
+        guard case .moveOffPosition(let target) = action, let before,
+              var off = OffPosition(target, on: before, revs: revs) else { return }
+        // They were off already, so it was somebody else, and perhaps from another position.
+        if let revs, !target.members.allSatisfy({ revs[$0.initials] != nil }) { return }
         if let facility { off.settle(on: facility) }
         let offer = UndoOffer(off: off)
         undoOffers.insert(offer, at: 0)
@@ -606,9 +612,14 @@ final class PagingViewModel: ObservableObject {
         case .moveOnPosition(.team(let unit), let position):
             try await api.moveTeamOnPosition(id: unit.id, position: position)
         case .moveOffPosition(.controller(let controller)):
-            try await api.moveOffPosition(initials: controller.initials)
+            // The board can be a few seconds old: refused if they are somewhere else by now.
+            revsOnceOff[action.id] = try await api.moveOffPosition(
+                initials: controller.initials, seen: revs(of: [controller])
+            )
         case .moveOffPosition(.team(let unit)):
-            try await api.moveTeamOffPosition(id: unit.id)
+            revsOnceOff[action.id] = try await api.moveTeamOffPosition(
+                id: unit.id, seen: revs(of: [unit.ojti, unit.trainee])
+            )
         case .putBack(let off):
             // The board was looked at a moment ago. `seen` lets the server refuse if one of
             // them has changed even since then.

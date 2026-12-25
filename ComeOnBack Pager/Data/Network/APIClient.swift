@@ -52,6 +52,12 @@ private struct SendResultsEnvelope: Decodable {
     let results: [SendResult]
 }
 
+/// The new `rev`s in the answer to a write that sent `seen`.
+private struct SeenEnvelope: Decodable {
+    struct Seen: Decodable { let people: [String: String] }
+    let seen: Seen
+}
+
 /// The result of a conditional facility-status GET.
 enum StatusResult {
     /// A 200: the fresh facility payload and its new ETag (nil if the server sent none).
@@ -141,9 +147,16 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "controllers/\(pathSafe(initials))/position", method: "POST", body: body)
     }
 
-    /// `DELETE /controllers/{initials}/position` — move off position.
-    func moveOffPosition(initials: String) async throws {
-        _ = try await send(path: "controllers/\(pathSafe(initials))/position", method: "DELETE")
+    /// `DELETE /controllers/{initials}/position {seen?}` — move off position. Returns the `rev`
+    /// of whoever this took off, by initials: somebody who was off already isn't in it. Nil
+    /// without `seen`, or from an older server.
+    func moveOffPosition(initials: String, seen: [String: String]? = nil) async throws -> [String: String]? {
+        try await moveOff(path: "controllers/\(pathSafe(initials))/position", seen: seen)
+    }
+
+    private func moveOff(path: String, seen: [String: String]?) async throws -> [String: String]? {
+        let data = try await send(path: path, method: "DELETE", body: seen.map { ["seen": ["people": $0]] })
+        return (try? JSONDecoder().decode(SeenEnvelope.self, from: data))?.seen.people
     }
 
     /// `POST /controllers/{initials}/beback/acknowledge {time, forPosition?}` — acknowledge
@@ -219,9 +232,10 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "teams/\(id)/position", method: "POST", body: body)
     }
 
-    /// `DELETE /teams/{id}/position` — move both members off position.
-    func moveTeamOffPosition(id: Int) async throws {
-        _ = try await send(path: "teams/\(id)/position", method: "DELETE")
+    /// `DELETE /teams/{id}/position {seen?}` — move both members off position. Returns the same
+    /// as for one person.
+    func moveTeamOffPosition(id: Int, seen: [String: String]? = nil) async throws -> [String: String]? {
+        try await moveOff(path: "teams/\(id)/position", seen: seen)
     }
 
     // MARK: - R2 console surface: planned positions
