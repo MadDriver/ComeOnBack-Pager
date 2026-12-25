@@ -101,6 +101,9 @@ final class ConsoleFlowTests: XCTestCase {
         let fetchesBefore = server.boardFetches.count
 
         app.activate()
+        // The notice moves the form, and right after that the form takes no taps.
+        expectText(containing: "This board is")
+        pause(0.6)
         app.buttons["Page"].tap()
         wait("the app to ask for the board") { server.boardFetches.count > fetchesBefore }
         pause(1)
