@@ -132,6 +132,9 @@ struct BoardColumnHeader: View {
             Spacer(minLength: 0)
         }
         .shrinksToFit()
+        // The largest size at which every title fits its column: past it each would shrink by
+        // itself, and no two would look alike.
+        .dynamicTypeSize(...(scale > 1 ? DynamicTypeSize.xxLarge : .xLarge))
         // The rows' own inset, see `boardRowCard`.
         .padding(.horizontal, Spacing.md)
     }
