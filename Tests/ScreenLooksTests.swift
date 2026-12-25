@@ -68,7 +68,7 @@ final class ScreenLooksTests: XCTestCase {
         try stage.show(NavigationStack { AssignPlanView(plan: hole, picked: "CD") }.environmentObject(viewModel))
         let withApp = try await stage.buttons().text
         XCTAssertTrue(withApp.contains("Assign and page CD"), withApp)
-        XCTAssertFalse(withApp.contains("No app"), withApp)
+        XCTAssertFalse(withApp.contains("No app, call"), withApp) // the team's chip still names HD
     }
 
     // MARK: - Signing the iPad out
