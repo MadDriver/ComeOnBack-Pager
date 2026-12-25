@@ -3,6 +3,9 @@ name: CI
 # PR gate: Debug build + unit tests, and a Release compile, both unsigned, of the
 # XcodeGen-generated project. No signing, no secrets — runs on GitHub-hosted macOS runners with a
 # released Xcode.
+#
+# On main a job's steps are skipped if the merged pull request passed them on identical code
+# (.github/scripts/ci-once.sh). A run started by hand always does everything.
 
 on:
   push:
@@ -12,7 +15,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A push must not cancel a run started by hand.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -25,22 +29,43 @@ env:
 jobs:
   test:
     runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read # ci-once.sh looks for the pull request's proof
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # ci-once.sh compares the merge commit's parents
+
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/ci-once.sh test
+      - name: Covered by ${{ steps.scope.outputs.covered_by }}
+        if: steps.scope.outputs.covered_by != ''
+        run: echo "The pull request passed this job on identical code."
+      - name: Test the scripts that decide what is skipped and released
+        if: steps.scope.outputs.code != 'false'
+        run: |
+          .github/scripts/ci-once-test.sh
+          .github/scripts/ci-gate-test.sh
+
       # The simulator's first start keeps all three processors busy until the tests begin, and
       # indexing the new files took an eighth of them.
       - name: Turn off Spotlight
+        if: steps.scope.outputs.code != 'false'
         run: sudo mdutil -a -i off
-
-      - uses: actions/checkout@v4
 
       # Pin to a released Xcode 16.x. The runner default can drift; this keeps the
       # toolchain deterministic (same convention as the ios repo's ci.yml).
       - name: Select Xcode 16
+        if: steps.scope.outputs.code != 'false'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '16'
 
       - name: Generate the Xcode project
+        if: steps.scope.outputs.code != 'false'
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
@@ -52,6 +77,7 @@ jobs:
       # Xcode 16 supports. Not started ahead: that slows the build by more than it saves.
       # The diagnostics are a system report after a failure: half a minute, and nobody gets it.
       - name: Build Debug and run the unit tests (simulator, unsigned)
+        if: steps.scope.outputs.code != 'false'
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available -j | jq -r '
@@ -66,16 +92,28 @@ jobs:
 
       # What BoardRenderingTests drew (made-up data), for looking at a layout change.
       - name: Export the rendered screens
-        if: always()
+        if: always() && steps.scope.outputs.code != 'false'
         run: xcrun xcresulttool export attachments --path Tests.xcresult --output-path screens
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.scope.outputs.code != 'false'
         with:
           name: rendered-screens
           path: screens
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Leave a proof for main
+        if: steps.scope.outputs.proof != ''
+        continue-on-error: true # without it main just runs the job
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.scope.outputs.proof }}
+          path: ${{ steps.scope.outputs.proof_file }}
+          overwrite: true
+          # The runner's tools and images change, so a proof from days ago says nothing about what
+          # would be used today.
+          retention-days: 1
 
   # `#if DEBUG` code vanishes here, so a Debug-only compile check cannot vouch for the
   # shipping build. Same Xcode, SDK and configuration as release.yml's archive, unsigned.
@@ -83,15 +121,30 @@ jobs:
   # leaves the scarcer Apple silicon ones to the tests. No simulators there, they are slow.
   release-build:
     runs-on: macos-15-intel
+    permissions:
+      contents: read
+      actions: read # ci-once.sh looks for the pull request's proof
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # ci-once.sh compares the merge commit's parents
+
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/ci-once.sh release-build
+      - name: Covered by ${{ steps.scope.outputs.covered_by }}
+        if: steps.scope.outputs.covered_by != ''
+        run: echo "The pull request passed this job on identical code."
 
       - name: Select Xcode 26
+        if: steps.scope.outputs.code != 'false'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '26'
 
       - name: Generate the Xcode project
+        if: steps.scope.outputs.code != 'false'
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
@@ -100,7 +153,20 @@ jobs:
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Build Release (device SDK, unsigned)
+        if: steps.scope.outputs.code != 'false'
         run: |
           xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
             -destination 'generic/platform=iOS' \
             -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+
+      - name: Leave a proof for main
+        if: steps.scope.outputs.proof != ''
+        continue-on-error: true # without it main just runs the job
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.scope.outputs.proof }}
+          path: ${{ steps.scope.outputs.proof_file }}
+          overwrite: true
+          # The runner's tools and images change, so a proof from days ago says nothing about what
+          # would be used today.
+          retention-days: 1

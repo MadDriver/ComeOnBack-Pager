@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # ci-gate.sh reads the commit's CI results
 
 # Never let two releases race the TestFlight upload.
 concurrency:
@@ -28,6 +29,13 @@ jobs:
       IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Require this commit's CI jobs
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED_JOBS: test release-build
+        run: .github/scripts/ci-gate.sh "$(git rev-parse HEAD)"
 
       # Coupling guard: the pushed tag (e.g. v1.0) must match MARKETING_VERSION in
       # project.yml (the XcodeGen source of truth). Skipped on workflow_dispatch.
