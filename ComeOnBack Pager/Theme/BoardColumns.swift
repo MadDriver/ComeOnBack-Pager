@@ -315,7 +315,8 @@ struct ReachedByPhoneButton: View {
                     Image(systemName: "phone.fill")
                         .font(.footnote.weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .frame(width: 32, height: 32)
+                        // Smaller with initials under it, or it would touch the row's edges.
+                        .frame(width: names ? 26 : 32, height: names ? 26 : 32)
                         .overlay(
                             RoundedRectangle(cornerRadius: Radius.chip)
                                 .strokeBorder(Color.pendingOrange, lineWidth: 2)
@@ -333,6 +334,7 @@ struct ReachedByPhoneButton: View {
                         .shrinksToFit()
                 }
             }
+            .padding(.vertical, Spacing.xs)
             .frame(width: BoardColumns.status * scale)
             .frame(minHeight: BoardColumns.rowHeight * scale)
             .contentShape(Rectangle())
