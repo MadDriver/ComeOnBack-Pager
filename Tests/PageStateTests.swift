@@ -26,6 +26,14 @@ final class PageStateTests: XCTestCase {
         )
     }
 
+    // MARK: - The positions to choose from
+
+    func testBlankPositionsAreNotOffered() throws {
+        let json = #"{"name":"Test","areas":[{"name":"A","positions":["MO3",""," ",null,"FD/CD"],"controllers":[]}]}"#
+        let facility = try JSONDecoder().decode(Facility.self, from: Data(json.utf8))
+        XCTAssertEqual(facility.areas.first?.positions, ["MO3", "FD/CD"])
+    }
+
     // MARK: - The two halves
 
     func testTheTimeCanBeAcknowledgedWithoutThePosition() throws {
