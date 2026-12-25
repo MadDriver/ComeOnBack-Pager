@@ -132,6 +132,9 @@ struct BoardColumnHeader: View {
             Spacer(minLength: 0)
         }
         .shrinksToFit()
+        // The largest size at which every title fits its column: past it each would shrink by
+        // itself, and no two would look alike.
+        .dynamicTypeSize(...(scale > 1 ? DynamicTypeSize.xxLarge : .xLarge))
         // The rows' own inset, see `boardRowCard`.
         .padding(.horizontal, Spacing.md)
     }
@@ -240,6 +243,25 @@ struct PlanBadge: View {
     }
 }
 
+/// "On break 20m", in the room of the page that somebody available does not have. In words,
+/// because under "Be-back" the time alone would read as when they are due.
+struct TimeOnBreak: View {
+    @EnvironmentObject var pagingVM: PagingViewModel
+    @Environment(\.boardScale) private var scale
+    let controller: Controller
+
+    var body: some View {
+        Text(controller.atTime.map { "On break \($0.relative(to: pagingVM.now()))" } ?? "")
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(Color.quiet)
+            .padding(.leading, Spacing.md)
+            .frame(
+                width: (BoardColumns.time + BoardColumns.position + BoardColumns.plan) * scale + BoardColumns.spacing * 2,
+                alignment: .leading
+            )
+    }
+}
+
 /// Whether a page is acknowledged, by shape as well as colour: an empty box while it waits,
 /// a check once all of it is acknowledged. A page whose time is acknowledged but whose
 /// position is new still waits; `PagePositionLabel` and the time say which half.
@@ -312,7 +334,8 @@ struct ReachedByPhoneButton: View {
                     Image(systemName: "phone.fill")
                         .font(.footnote.weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .frame(width: 32, height: 32)
+                        // Smaller with initials under it, or it would touch the row's edges.
+                        .frame(width: names ? 26 : 32, height: names ? 26 : 32)
                         .overlay(
                             RoundedRectangle(cornerRadius: Radius.chip)
                                 .strokeBorder(Color.pendingOrange, lineWidth: 2)
@@ -330,6 +353,7 @@ struct ReachedByPhoneButton: View {
                         .shrinksToFit()
                 }
             }
+            .padding(.vertical, Spacing.xs)
             .frame(width: BoardColumns.status * scale)
             .frame(minHeight: BoardColumns.rowHeight * scale)
             .contentShape(Rectangle())

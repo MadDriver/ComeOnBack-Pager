@@ -74,6 +74,9 @@ final class PictureStage {
         return try PictureButtons(image, size: window?.bounds.size ?? .zero)
     }
 
+    /// What a finger there would touch.
+    func touched(at point: CGPoint) -> UIView? { window?.hitTest(point, with: nil) }
+
     /// Whatever is shown over the screen: a form, or a question.
     var presented: UIViewController? { window?.rootViewController?.presentedViewController }
 

@@ -84,6 +84,34 @@ final class ScreenPictureTests: XCTestCase {
         }
     }
 
+    /// Nobody, one and two people just taken off position.
+    func testBoardWithUndo() async throws {
+        func show(_ initials: [String], _ name: String, on screen: ScreenSize = .smallest, scheme: ColorScheme = .dark,
+                  text: DynamicTypeSize = .large) async throws {
+            UserDefaults.standard.set(scheme == .dark ? "Dark" : "Light", forKey: "user_theme")
+            let viewModel = try await Invented.takingOff(initials, at: now, server: server)
+            let home = HomeScreen(viewModel: viewModel)
+                .environmentObject(SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore())))
+            try stage.show(home, on: screen, scheme: scheme, text: text)
+            try await stage.keep(name)
+        }
+        try await show(["OP"], "board-undo-dark-1024")
+        for scheme in [ColorScheme.dark, .light] {
+            UserDefaults.standard.set(scheme == .dark ? "Dark" : "Light", forKey: "user_theme")
+            let viewModel = try await Invented.puttingBackOP(keepingTheTime: false, at: now, server: server)
+            let home = HomeScreen(viewModel: viewModel)
+                .environmentObject(SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore())))
+            try stage.show(home, on: .smallest, scheme: scheme)
+            try await stage.keep("board-undo-time-\(scheme == .dark ? "dark" : "light")-1024")
+        }
+        try await show(["OP"], "board-undo-light-1024", scheme: .light)
+        try await show(["OP", "RT"], "board-undo-two-dark-1024")
+        try await show(["OP", "RT"], "board-undo-two-light-1024", scheme: .light)
+        try await show(["OP"], "board-undo-dark-1376", on: .largest)
+        try await show(["OP", "RT"], "board-undo-two-dark-1024-largest-text", text: .accessibility5)
+        try await show(["OP"], "board-undo-light-1024-largest-text", scheme: .light, text: .accessibility5)
+    }
+
     // MARK: - What a write reports
 
     func testBannersInBothThemes() async throws {
@@ -323,6 +351,48 @@ enum Invented {
             teams: [BoardJSON.team(3, "WM", "HD"), BoardJSON.team(4, "MW", "GH")],
             plans: [BoardJSON.plan(7, "GC2", "10:30"), BoardJSON.plan(8, "LC2", "10:00", controller: "AB")]
         )
+    }
+
+    /// `main` after these people were taken off position, one after the other. Their Undo is
+    /// still offered, for `undoTime`.
+    @MainActor
+    static func takingOff(
+        _ initials: [String], at now: Date, undoTime: TimeInterval = 600, server: StubServer
+    ) async throws -> PagingViewModel {
+        let names = ["OP": ("Odell Prewitt", 64, "LC1"), "RT": ("Rhea Tolland", 47, "GC1")]
+        server.board = main(at: now)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { now }, undoTime: undoTime)
+        await viewModel.refresh()
+        for who in initials {
+            let (name, minutes, position) = try XCTUnwrap(names[who])
+            guard case .http(let status, let json, _) = server.board else { throw XCTSkip("unreachable") }
+            let after = json.replacingOccurrences(
+                of: person(who, name, "ON_POSITION", minutes: minutes, at: now, on: position),
+                with: person(who, name, "AVAILABLE", minutes: 0, at: now)
+            )
+            XCTAssertNotEqual(after, json)
+            server.onWrite = { [server] in server.board = .http(status, after) }
+            await viewModel.perform(.moveOffPosition(.controller(try XCTUnwrap(viewModel.getController(withInitials: who)))))
+            await viewModel.refresh()
+            server.onWrite = nil
+        }
+        return viewModel
+    }
+
+    /// `main` after OP was taken off LC1 and put back with Undo.
+    @MainActor
+    static func puttingBackOP(keepingTheTime: Bool, at now: Date, server: StubServer) async throws -> PagingViewModel {
+        let viewModel = try await takingOff(["OP"], at: now, server: server)
+        guard case .http(let status, let json, _) = main(at: now) else { throw XCTSkip("unreachable") }
+        let on = person("OP", "Odell Prewitt", "ON_POSITION", minutes: 64, at: now, on: "LC1")
+        let again = person("OP", "Odell Prewitt", "ON_POSITION", minutes: 0, at: now, on: "LC1")
+        let back = keepingTheTime ? json : json.replacingOccurrences(of: on, with: again)
+        XCTAssertEqual(back == json, keepingTheTime)
+        server.onWrite = { [server] in server.board = .http(status, back) }
+        await viewModel.undo(try XCTUnwrap(viewModel.undoOffers.first))
+        await viewModel.refresh()
+        server.onWrite = nil
+        return viewModel
     }
 
     /// 15 positions in two areas, 25 people signed in.

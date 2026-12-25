@@ -16,6 +16,8 @@ enum ConsoleAction: Hashable {
     case acknowledge(Controller)
     case moveOnPosition(PageTarget, position: String?)
     case moveOffPosition(PageTarget)
+    /// Undo a move off position.
+    case putBack(OffPosition)
     /// `attempt` identifies one presentation of a screen, so resubmitting an edited form
     /// supersedes that screen's failure and no other.
     case signIn([Controller], attempt: UUID)
@@ -42,6 +44,8 @@ enum ConsoleAction: Hashable {
             return "ack-\(controller.initials)"
         case .moveOnPosition(let target, _), .moveOffPosition(let target):
             return "move-\(target.key)"
+        case .putBack(let off):
+            return "move-\(off.was.key)"
         case .signIn(_, let attempt), .signOut(_, let attempt), .sendMessage(_, _, let attempt),
              .createPlan(_, _, _, _, _, let attempt):
             return "form-\(attempt)"
@@ -85,15 +89,17 @@ enum ConsoleAction: Hashable {
         switch self {
         case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
              .moveOffPosition(let target), .assignPlan(_, let target):
-            return target.label
+            return target.names
+        case .putBack(let off):
+            return off.was.names
         case .acknowledge(let controller), .adoptPlan(_, let controller, _):
             return controller.initials
         case .signIn(let controllers, _), .signOut(let controllers, _), .sendMessage(_, let controllers, _):
             return Self.list(controllers)
         case .pairTeam(let ojti, let trainee):
-            return "\(ojti.initials) + \(trainee.initials)"
+            return "\(ojti.initials) and \(trainee.initials)"
         case .splitTeam(let unit):
-            return unit.label
+            return PageTarget.team(unit).names
         case .createPlan(let position, _, _, _, _, _):
             return "the \(position) plan"
         case .cancelPlan(let plan):
@@ -125,28 +131,30 @@ enum ConsoleAction: Hashable {
     private var phrase: String {
         switch self {
         case .page(let target, let beBack):
-            return "page \(target.label) \(Self.timePhrase(beBack.stringValue))"
+            return "page \(target.phrase) \(Self.timePhrase(beBack.stringValue))"
                 + (beBack.forPosition.map { " for \($0)" } ?? "")
         case .cancelPage(let target):
-            return "cancel the page to \(target.label)"
+            return "cancel the page to \(target.phrase)"
         case .acknowledge(let controller):
             return "acknowledge for \(controller.initials)"
         case .moveOnPosition(let target, let position):
-            return "move \(target.label) on position" + (position.map { " \($0)" } ?? "")
+            return "move \(target.phrase) on position" + (position.map { " \($0)" } ?? "")
         case .moveOffPosition(let target):
-            return "move \(target.label) off position"
+            return "move \(target.phrase) off position"
+        case .putBack(let off):
+            return "put \(off.was.names) back on \(off.position ?? "position")"
         case .signIn(let controllers, _):
             return "sign in \(Self.list(controllers))"
         case .signOut(let controllers, _):
             return "sign out \(Self.list(controllers))"
         case .pairTeam(let ojti, let trainee):
-            return "pair \(ojti.initials) + \(trainee.initials)"
+            return "pair \(ojti.initials) and \(trainee.initials)"
         case .splitTeam(let unit):
-            return "split \(unit.label)"
+            return "split \(PageTarget.team(unit).names)"
         case .createPlan(let position, let time, _, _, _, _):
             return "plan \(position) \(Self.timePhrase(time))"
         case .assignPlan(let plan, let target):
-            return "page \(target.label) \(Self.timePhrase(plan.time)) for \(plan.position)"
+            return "page \(target.phrase) \(Self.timePhrase(plan.time)) for \(plan.position)"
         case .adoptPlan(let plan, let controller, _):
             return "link \(controller.initials) to the \(plan.position) plan"
         case .cancelPlan(let plan):
@@ -167,19 +175,15 @@ enum ConsoleAction: Hashable {
 }
 
 extension PageTarget {
-    var label: String {
-        switch self {
-        case .controller(let controller): return controller.initials
-        case .team(let unit): return unit.label
-        }
-    }
-
     var members: [Controller] {
         switch self {
         case .controller(let controller): return [controller]
         case .team(let unit): return [unit.ojti, unit.trainee]
         }
     }
+
+    /// "TA", or "WM and HD".
+    var names: String { members.map(\.initials).joined(separator: " and ") }
 
     fileprivate var key: String {
         switch self {

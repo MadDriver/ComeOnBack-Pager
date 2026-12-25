@@ -47,6 +47,10 @@ extension ConsoleAction {
             return target.members.allSatisfy {
                 board.current($0).map { $0.status != .ON_POSITION && $0.status != .unknown } ?? false
             }
+        case .putBack(let off):
+            return off.was.members.allSatisfy {
+                board.current($0).map { $0.status == .ON_POSITION && $0.position == off.position } ?? false
+            }
         case .signIn(let controllers, _):
             return controllers.allSatisfy { board.current($0)?.status.isSignedIn == true }
         case .signOut(let controllers, _):
@@ -74,6 +78,8 @@ extension ConsoleAction {
         case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
              .moveOffPosition(let target):
             return board.isUnchanged(target)
+        case .putBack(let off):
+            return off.changes(on: board).isEmpty
         case .acknowledge(let controller):
             return board.isUnchanged(.controller(controller))
         case .signIn(let controllers, _):
@@ -111,6 +117,9 @@ extension ConsoleAction {
     func change(on board: Facility) -> String? {
         let people: [Controller]
         switch self {
+        case .putBack(let off):
+            let changes = off.changes(on: board)
+            return changes.isEmpty ? nil : changes.joined(separator: ", ")
         case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
              .moveOffPosition(let target), .assignPlan(_, let target):
             people = target.members
@@ -128,7 +137,53 @@ extension ConsoleAction {
     }
 }
 
+extension OffPosition {
+    /// Why they can't go back without undoing what somebody has done since: "TA has since been
+    /// paged for 10:20 LC2", "WM is on MO1 now". Empty while nothing is in the way.
+    fileprivate func changes(on board: Facility) -> [String] {
+        var changes = changesOfPeople(on: board)
+        switch was {
+        case .controller(let controller):
+            let initials = controller.initials
+            if let team = board.trainingTeams.first(where: { $0.ojti == initials || $0.trainee == initials }) {
+                changes.append("\(initials) is in a team with \(team.ojti == initials ? team.trainee : team.ojti) now")
+            }
+        case .team(let unit):
+            if !board.trainingTeams.contains(unit.team) { changes.append("\(was.names) are not a team any more") }
+        }
+        if let position {
+            let own = Set(was.members.map(\.initials))
+            let others = board.onPosition(position).map(\.initials).filter { !alongside.contains($0) && !own.contains($0) }
+            if !others.isEmpty {
+                changes.append("\(others.joined(separator: " and ")) \(others.count == 1 ? "is" : "are") on \(position) now")
+            }
+        }
+        return changes
+    }
+
+    private func changesOfPeople(on board: Facility) -> [String] {
+        if let revs {
+            // A turn elsewhere and off again leaves no other trace.
+            return was.members.filter { board.current($0)?.rev != revs[$0.initials] }.map {
+                $0.offPosition(on: board).change(on: board) ?? "\($0.initials) has changed since"
+            }
+        }
+        if let left { return left.members.compactMap { $0.change(on: board) } }
+        return ["This iPad can't tell whether \(was.names) \(was.members.count == 1 ? "has" : "have") changed since"]
+    }
+}
+
 extension Controller {
+    /// Somebody who was on position, as they are once off it, whenever that was.
+    fileprivate func offPosition(on board: Facility) -> Controller {
+        var controller = self
+        controller.status = .AVAILABLE
+        controller.position = nil
+        controller.beBack = nil
+        controller.atTime = board.current(self)?.atTime
+        return controller
+    }
+
     /// Paged for this time and position, acknowledged or not.
     func isPaged(_ page: BeBack) -> Bool {
         guard status == .PAGED_BACK, let beBack else { return false }

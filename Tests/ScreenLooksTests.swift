@@ -71,6 +71,131 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(withApp.contains("No app, call"), withApp) // the team's chip still names HD
     }
 
+    // MARK: - The clock
+
+    func testTheClockShowsTwentyFourHours() async throws {
+        setIPadZone("America/Denver")
+        defer { restoreIPadZone() }
+        let evening = moment("2026-01-15T21:05:00-07:00")
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { evening })
+        try stage.show(HeaderView(clock: { evening }).environmentObject(viewModel))
+        let text = try await stage.buttons().text
+        XCTAssertTrue(text.contains("21:05"), text)
+        XCTAssertTrue(text.contains("04:05"), text)
+        XCTAssertFalse(text.contains("PM"), text)
+    }
+
+    // MARK: - Undo
+
+    private func boardWithUndo(
+        _ initials: [String], undoTime: TimeInterval = 600, scheme: ColorScheme = .dark, text: DynamicTypeSize = .large
+    ) async throws {
+        UserDefaults.standard.set(scheme == .dark ? "Dark" : "Light", forKey: "user_theme")
+        let viewModel = try await Invented.takingOff(initials, at: now, undoTime: undoTime, server: server)
+        if undoTime == 0 {
+            for _ in 0..<200 where !viewModel.undoOffers.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), scheme: scheme, text: text)
+    }
+
+    /// The same board with the notice and without: every row that can still be seen is where it was.
+    func testUndoMovesNothingOnTheBoard() async throws {
+        try await boardWithUndo(["OP"], undoTime: 0)
+        let without = try await stage.buttons()
+        XCTAssertFalse(without.text.contains("Undo"), without.text)
+        try await boardWithUndo(["OP"])
+        let with = try await stage.buttons()
+        for words in ["OP is off LC1", "Undo"] {
+            XCTAssertTrue(with.text.contains(words), "no \(words) in: \(with.text)")
+        }
+        for words in ["ON POSITION", "AVAILABLE", "Rhea Tolland", "Kit Ellery", "Quill Underhay", "Emery Fallon"] {
+            let before = try XCTUnwrap(without.box { $0.hasPrefix(words) }, "\(words) in: \(without.text)")
+            let after = try XCTUnwrap(with.box { $0.hasPrefix(words) }, "\(words) in: \(with.text)")
+            XCTAssertEqual(before.midX, after.midX, accuracy: 3, words)
+            XCTAssertEqual(before.midY, after.midY, accuracy: 3, words)
+        }
+    }
+
+    /// Only once they are back, and only if an older server didn't keep it.
+    func testATimeThatStartedAgainIsSaidOnTheBoard() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let viewModel = try await Invented.puttingBackOP(keepingTheTime: false, at: now, server: server)
+            try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), text: size)
+            let text = try await stage.buttons().text
+            XCTAssertTrue(text.contains("OP is back on LC1"), "\(size): \(text)")
+            XCTAssertTrue(text.contains("started again"), "\(size): \(text)")
+            XCTAssertFalse(text.contains("Undo"), "\(size): \(text)")
+        }
+        let kept = try await Invented.puttingBackOP(keepingTheTime: true, at: now, server: server)
+        try stage.show(HomeScreen(viewModel: kept).environmentObject(session()))
+        let text = try await stage.buttons().text
+        XCTAssertFalse(text.contains("is back on"), text)
+        XCTAssertFalse(text.contains("started again"), text)
+    }
+
+    func testEachUndoNamesWhomItIsFor() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            try await boardWithUndo(["OP", "RT"], text: size)
+            let text = try await stage.buttons().text
+            for words in ["OP is off LC1", "RT is off GC1", "Undo"] {
+                XCTAssertTrue(text.contains(words), "\(size): no \(words) in: \(text)")
+            }
+        }
+    }
+
+    func testUndoCanBeReadInBothThemes() async throws {
+        for scheme in [ColorScheme.dark, .light] {
+            try await boardWithUndo(["OP"], scheme: scheme)
+            let buttons = try await stage.buttons()
+            let contrast = try XCTUnwrap(buttons.contrast { $0 == "Undo" }, buttons.text)
+            XCTAssertGreaterThanOrEqual(contrast, 4.5, "\(scheme)")
+        }
+    }
+
+    /// A tap that misses the button must not reach the row behind the notice.
+    func testTheNoticeKeepsTapsFromTheRowsBehindIt() async throws {
+        func reachesARow(at point: CGPoint) -> Bool {
+            var view = stage.touched(at: point)
+            while let current = view {
+                if current is UICollectionView { return true }
+                view = current.superview
+            }
+            return false
+        }
+        func waitForTaps(at point: CGPoint) async throws {
+            // Nothing takes taps for the first half second.
+            for _ in 0..<60 where !reachesARow(at: point) { try await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        try await boardWithUndo(["OP"])
+        let buttons = try await stage.buttons()
+        let title = try XCTUnwrap(buttons.box { $0.hasPrefix("OP is off LC1") }, buttons.text)
+        let notice = CGPoint(x: title.midX, y: title.midY)
+        let row = try XCTUnwrap(buttons.box { $0.hasPrefix("Rhea Tolland") }, buttons.text)
+        try await waitForTaps(at: CGPoint(x: row.midX, y: row.midY))
+        XCTAssertTrue(reachesARow(at: CGPoint(x: row.midX, y: row.midY)), "This would not notice a tap on a row")
+        XCTAssertFalse(reachesARow(at: notice))
+
+        // The list goes on behind it.
+        try await boardWithUndo(["OP"], undoTime: 0)
+        try await waitForTaps(at: notice)
+        XCTAssertTrue(reachesARow(at: notice), "Nothing lies behind the notice, so this shows nothing")
+    }
+
+    // MARK: - Time on break
+
+    func testWhoeverIsAvailableShowsTheirTimeOnBreak() async throws {
+        server.board = Invented.quiet(at: now)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        await viewModel.refresh()
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), text: size)
+            let text = try await stage.buttons().text
+            for words in ["On break 55m", "On break 48m"] {
+                XCTAssertTrue(text.contains(words), "\(size): no \(words) in: \(text)")
+            }
+        }
+    }
+
     // MARK: - The 13 inch iPad
 
     /// Larger while everyone fits; with 13 rows on position and 12 available, the usual

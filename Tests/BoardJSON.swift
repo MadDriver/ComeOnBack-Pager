@@ -25,7 +25,8 @@ enum BoardJSON {
     static func controller(
         _ initials: String, _ status: String, page: String? = nil, dueAt: String? = nil, for position: String? = nil,
         acknowledged: Bool = false, timeAcknowledged: Bool? = nil, positionAcknowledged: Bool? = nil,
-        on at: String? = nil, minute: Int = 0, signedIn: Int = 0, name: String? = nil, hasApp: Bool = true
+        on at: String? = nil, minute: Int = 0, signedIn: Int = 0, name: String? = nil, hasApp: Bool = true,
+        rev: String? = nil
     ) -> String {
         var fields = [#""initials":"\#(initials)","status":"\#(status)","registered":\#(hasApp),"area":"A""#]
         if status != "NOT_SIGNED_IN" {
@@ -41,6 +42,7 @@ enum BoardJSON {
         }
         if let at { fields.append(#""position":"\#(at)""#) }
         if let name { fields.append(#""name":"\#(name)""#) }
+        if let rev { fields.append(#""rev":"\#(rev)""#) }
         return "{\(fields.joined(separator: ","))}"
     }
 

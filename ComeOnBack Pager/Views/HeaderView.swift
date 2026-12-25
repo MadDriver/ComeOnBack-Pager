@@ -11,33 +11,12 @@ struct HeaderView: View {
     var clock: () -> Date = Date.init
     @State var now = Date()
     @EnvironmentObject var pagingVM: PagingViewModel
-    @EnvironmentObject var displaySettings: DisplaySettings
-    
-    private func format(in zone: TimeZone) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.timeZone = zone
-        if displaySettings.useMilitaryTime {
-            formatter.dateFormat = "HH:mm"
-        } else {
-            formatter.dateFormat = "h:mm a"
-        }
-        return formatter
-    }
-    
-    var utcFormat: DateFormatter {
-        let utcFormatter = DateFormatter()
-        utcFormatter.dateFormat = "HH:mm"
-        utcFormatter.locale = Locale(identifier: "en_US_POSIX")
-        utcFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return utcFormatter
-    }
-    
-    var localTimeString: String { format(in: pagingVM.clock.timeZone).string(from: now) }
-    private var timeOnThisIPad: String? {
-        pagingVM.clock.timeOnThisIPad(at: now).map { _ in format(in: NSTimeZone.default).string(from: now) }
-    }
-    var utcTimeString: String { utcFormat.string(from: now) }
-    
+
+    // Not from a DateFormatter: that follows an iPad set to 12 hours, whatever its format says.
+    private var localTimeString: String { pagingVM.clock.time(at: now).stringValue }
+    private var utcTimeString: String { FacilityClock(zone: "GMT").time(at: now).stringValue }
+    private var timeOnThisIPad: String? { pagingVM.clock.timeOnThisIPad(at: now)?.stringValue }
+
     var updateTimer: Timer {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true, block: { _ in
             now = clock()
@@ -53,7 +32,6 @@ struct HeaderView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Spacing.sm) {
                 (Text(localTimeString) + mark("L"))
-                    .onTapGesture { displaySettings.useMilitaryTime.toggle() }
                     .accessibilityLabel("\(localTimeString) at the facility")
                 Text("·").foregroundStyle(Color.quiet).accessibilityHidden(true)
                 (Text(utcTimeString) + mark("Z"))
@@ -80,7 +58,6 @@ struct HeaderView_Previews: PreviewProvider {
     static var previews: some View {
         HeaderView()
             .environmentObject(PagingViewModel.preview)
-            .environmentObject(DisplaySettings())
     }
 }
 #endif

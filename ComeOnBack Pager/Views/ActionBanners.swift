@@ -122,8 +122,8 @@ struct ActionBanners: View {
         return BannerStrip(
             color: .pendingOrange, icon: "calendar.badge.clock",
             title: "Is this the plan for \(plan)?",
-            detail: "\(prompt.target.label) was just paged for \(prompt.plan.position), and nobody is assigned "
-                + "to the plan for \(plan).",
+            detail: "\(prompt.target.names) \(prompt.target.members.count == 1 ? "was" : "were") just paged for "
+                + "\(prompt.plan.position), and nobody is assigned to the plan for \(plan).",
             buttonsBelow: true, shown: shown
         ) {
             // assign_team has no adopt path — linking is single-controller only.
@@ -144,12 +144,12 @@ struct ActionBanners: View {
     }
 }
 
-private struct BannerStrip<Buttons: View>: View {
+struct BannerStrip<Buttons: View>: View {
     /// Nil for something that was not sent or done: strong, but without a colour of its own.
     let color: Color?
     let icon: String
     let title: String
-    let detail: String
+    var detail: String? = nil
     var buttonsBelow = false
     /// All the banners on screen, top to bottom.
     let shown: [String]
@@ -165,9 +165,11 @@ private struct BannerStrip<Buttons: View>: View {
 
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text(title).font(.headline)
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.quiet)
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.quiet)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
