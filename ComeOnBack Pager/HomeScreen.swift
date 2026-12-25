@@ -36,7 +36,11 @@ struct HomeScreen: View {
 
     /// `askingToSignOut` opens with the question a tap on "Sign this iPad out…" raises.
     init(api: APIClient, now: @escaping () -> Date = Date.init, askingToSignOut: Bool = false) {
-        _pagingVM = StateObject(wrappedValue: PagingViewModel(api: api, now: now))
+        self.init(viewModel: PagingViewModel(api: api, now: now), askingToSignOut: askingToSignOut)
+    }
+
+    init(viewModel: @autoclosure @escaping () -> PagingViewModel, askingToSignOut: Bool = false) {
+        _pagingVM = StateObject(wrappedValue: viewModel())
         _askingToSignOutThisIPad = State(initialValue: askingToSignOut)
     }
 
@@ -44,11 +48,13 @@ struct HomeScreen: View {
     /// takes someone off position, so a tap aimed at something that was there a moment ago
     /// must not count. The banners' height, because they push the rows down. The order of
     /// the rows, because a refresh can put another row under the finger. The forms, when
-    /// they begin to close and again when they are gone.
+    /// they begin to close and again when they are gone. The Undo notices, because they lie
+    /// over rows.
     private var underAFinger: [String] {
         let covers = [signInViewIsActive, signOutViewIsActive, messagesViewIsActive, pairTeamViewIsActive,
                       planViewIsActive, changeTheme, askingToSignOutThisIPad]
-        return ["\(bannersHeight)", "\(formsClosed)"] + covers.map { $0 ? "open" : "closed" } + pagingVM.boardOrder
+        return ["\(bannersHeight)", "\(formsClosed)"] + covers.map { $0 ? "open" : "closed" }
+            + pagingVM.undoOffers.map(\.id.uuidString) + pagingVM.boardOrder
     }
 
     private func formClosed() { formsClosed += 1 }
@@ -81,6 +87,7 @@ struct HomeScreen: View {
                         .dynamicTypeSize(BoardSize.textSize(textSize, larger: larger))
                     } // GeoReader
                     .ignoresEarlyTaps(restartingOn: underAFinger)
+                    .overlay(alignment: .bottom) { UndoNotices() }
                 }
             } // VStack
             .toolbar(.hidden, for: .navigationBar)

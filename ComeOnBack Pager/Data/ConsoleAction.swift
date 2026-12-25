@@ -16,6 +16,8 @@ enum ConsoleAction: Hashable {
     case acknowledge(Controller)
     case moveOnPosition(PageTarget, position: String?)
     case moveOffPosition(PageTarget)
+    /// Undo a move off position.
+    case putBack(OffPosition)
     /// `attempt` identifies one presentation of a screen, so resubmitting an edited form
     /// supersedes that screen's failure and no other.
     case signIn([Controller], attempt: UUID)
@@ -42,6 +44,8 @@ enum ConsoleAction: Hashable {
             return "ack-\(controller.initials)"
         case .moveOnPosition(let target, _), .moveOffPosition(let target):
             return "move-\(target.key)"
+        case .putBack(let off):
+            return "move-\(off.was.key)"
         case .signIn(_, let attempt), .signOut(_, let attempt), .sendMessage(_, _, let attempt),
              .createPlan(_, _, _, _, _, let attempt):
             return "form-\(attempt)"
@@ -86,6 +90,8 @@ enum ConsoleAction: Hashable {
         case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
              .moveOffPosition(let target), .assignPlan(_, let target):
             return target.label
+        case .putBack(let off):
+            return off.was.names
         case .acknowledge(let controller), .adoptPlan(_, let controller, _):
             return controller.initials
         case .signIn(let controllers, _), .signOut(let controllers, _), .sendMessage(_, let controllers, _):
@@ -135,6 +141,8 @@ enum ConsoleAction: Hashable {
             return "move \(target.label) on position" + (position.map { " \($0)" } ?? "")
         case .moveOffPosition(let target):
             return "move \(target.label) off position"
+        case .putBack(let off):
+            return "put \(off.was.names) back on \(off.position ?? "position")"
         case .signIn(let controllers, _):
             return "sign in \(Self.list(controllers))"
         case .signOut(let controllers, _):
@@ -180,6 +188,9 @@ extension PageTarget {
         case .team(let unit): return [unit.ojti, unit.trainee]
         }
     }
+
+    /// "TA", or "WM and HD".
+    var names: String { members.map(\.initials).joined(separator: " and ") }
 
     fileprivate var key: String {
         switch self {

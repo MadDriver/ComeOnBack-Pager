@@ -107,6 +107,8 @@ scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read
   so `perform` notices what another console changed meanwhile.
 - The API has no duplicate check. A new `ConsoleAction` case must say in
   `ActionStanding.swift` when the board shows it as done and when resending is still safe.
+- A move off position offers Undo for a few seconds (`undoOffers`, `UndoNotices`). It is a write
+  like the others (`.putBack`), and always looks at the board first.
 - Edits go in a worktree dir, never `.bare/`. Secrets are gitignored — never commit them.
 - v3 wire contract: `../../api/main/docs/api/v3-mobile-contract.md`. Migration plan:
   `docs/2026-07-09-pager-v3-migration-plan.md` (workspace root `docs/`).

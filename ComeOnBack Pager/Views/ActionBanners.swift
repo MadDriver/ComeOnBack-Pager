@@ -144,7 +144,7 @@ struct ActionBanners: View {
     }
 }
 
-private struct BannerStrip<Buttons: View>: View {
+struct BannerStrip<Buttons: View>: View {
     /// Nil for something that was not sent or done: strong, but without a colour of its own.
     let color: Color?
     let icon: String

@@ -28,6 +28,8 @@ final class PagingViewModel: ObservableObject {
     @Published private(set) var notYetOnBoard: [ConsoleAction] = []
     /// Direct pages whose position has an unassigned plan (§9.2), shown on the board.
     @Published private(set) var planPrompts: [PlanPrompt] = []
+    /// Whoever was just taken off position and can still be put back, the latest first.
+    @Published private(set) var undoOffers: [UndoOffer] = []
     /// Ids of the writes awaiting an answer.
     @Published private var running: Set<String> = []
     /// Per-recipient outcomes of the messages sent, by the sending screen's attempt.
@@ -41,6 +43,10 @@ final class PagingViewModel: ObservableObject {
     /// What the screens show as the current time too, so a test can stop every clock.
     let now: () -> Date
     private let noticeDelay: TimeInterval
+    /// How long Undo is offered; nil for `standardUndoTime`.
+    private let undoTime: TimeInterval?
+    /// Those already tapped: they stay until their answer is there.
+    private var undoing: Set<UUID> = []
     private var awaitingBoard: [ConsoleAction] = []
 
     // Fetches are numbered in the order they start. One that started before the latest
@@ -59,10 +65,14 @@ final class PagingViewModel: ObservableObject {
     /// the poll loop stops promptly — the session/lock flip tears this screen down too.
     private var terminated = false
 
-    init(api: APIClient, now: @escaping () -> Date = Date.init, noticeDelay: TimeInterval = 1.5) {
+    init(
+        api: APIClient, now: @escaping () -> Date = Date.init, noticeDelay: TimeInterval = 1.5,
+        undoTime: TimeInterval? = nil
+    ) {
         self.api = api
         self.now = now
         self.noticeDelay = noticeDelay
+        self.undoTime = undoTime
     }
 
     // MARK: - Polling
@@ -323,13 +333,12 @@ final class PagingViewModel: ObservableObject {
     /// silently. A second call for an action already in flight is ignored.
     @discardableResult
     func perform(_ action: ConsoleAction) async -> Bool {
-        let earlier = failures.first { $0.id == action.id }
-        let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
-        return await run(
-            action, deadline: action.deadline(on: clock, now: now()),
-            // A form can have been open while the board changed underneath it.
-            checkingBoardFirst: inDoubt || outdatedBoardDate != nil || standing(of: action) != .unchanged
-        )
+        var checksBoard = mayHaveGoneThrough(action) || outdatedBoardDate != nil
+        // A form can have been open while the board changed underneath it.
+        checksBoard = checksBoard || standing(of: action) != .unchanged
+        // The board on screen can be from before they were even off position.
+        if case .putBack = action { checksBoard = true }
+        return await run(action, deadline: action.deadline(on: clock, now: now()), checkingBoardFirst: checksBoard)
     }
 
     /// Send a failed write again, but only if the board, fetched afresh, shows that it is
@@ -365,6 +374,15 @@ final class PagingViewModel: ObservableObject {
         failures.removeAll { $0.id == failure.id }
     }
 
+    /// Put them back where they were, unless something has changed since. Whatever keeps it
+    /// from happening ends up in `failures`, like any other write.
+    func undo(_ offer: UndoOffer) async {
+        guard !isRunning(offer.action), undoing.insert(offer.id).inserted else { return }
+        await perform(undoOffers.first { $0.id == offer.id }?.action ?? offer.action)
+        undoing.remove(offer.id)
+        undoOffers.removeAll { $0.id == offer.id }
+    }
+
     /// Answer a §9.2 prompt; `action` is nil to keep both the page and the plan.
     func resolve(_ prompt: PlanPrompt, with action: ConsoleAction?) async {
         planPrompts.removeAll { $0.id == prompt.id }
@@ -380,11 +398,12 @@ final class PagingViewModel: ObservableObject {
         if checkingBoardFirst, let blocked = await reasonNotToSend(action, deadline: deadline, isRetry: isRetry) {
             return blocked == .alreadyDone
         }
-        let version = etag
+        let version = etag, before = facility
         do {
             try await send(action)
             boardIsBehind()
             wasAccepted(action)
+            offerUndo(of: action, from: before)
             return true
         } catch {
             boardIsBehind()
@@ -403,7 +422,33 @@ final class PagingViewModel: ObservableObject {
             if apiError?.isTerminal == true { return false }
             // The server's state decides, not the lost or refused reply.
             guard await refresh(), standing(of: action) == .done else { return false }
+            offerUndo(of: action, from: before)
             return true
+        }
+    }
+
+    /// An earlier try at this may have reached the server without the board showing it.
+    private func mayHaveGoneThrough(_ action: ConsoleAction) -> Bool {
+        if failure(for: action)?.outcomeUnknown == true { return true }
+        // The move off position that Undo is about is no try at undoing it.
+        if case .putBack = action { return false }
+        return awaitingBoard.contains { $0.id == action.id }
+    }
+
+    /// Five seconds. Longer for whoever has to find the button by ear or with a switch.
+    private static var standardUndoTime: TimeInterval {
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning ? 30 : 5
+    }
+
+    private func offerUndo(of action: ConsoleAction, from before: Facility?) {
+        guard case .moveOffPosition(let target) = action, let before, var off = OffPosition(target, on: before) else { return }
+        if let facility { off.settle(on: facility) }
+        let offer = UndoOffer(off: off)
+        undoOffers.insert(offer, at: 0)
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64((undoTime ?? Self.standardUndoTime) * 1_000_000_000))
+            guard !undoing.contains(offer.id) else { return } // `undo` takes it away
+            undoOffers.removeAll { $0.id == offer.id }
         }
     }
 
@@ -413,7 +458,7 @@ final class PagingViewModel: ObservableObject {
     /// on an old board or from a form opened on one. Nil when it is still wanted and has not happened.
     private func reasonNotToSend(_ action: ConsoleAction, deadline: Date?, isRetry: Bool) async -> Blocked? {
         let earlier = failure(for: action)
-        let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
+        let inDoubt = mayHaveGoneThrough(action)
         let version = earlier?.onlyAtVersion ?? etag
         // Sending again after the banner said to check is a decision, not a repeat.
         let wasTold = earlier.map { advice(for: $0) != .retry } ?? false
@@ -477,6 +522,7 @@ final class PagingViewModel: ObservableObject {
 
     private func wasAccepted(_ action: ConsoleAction) {
         failures.removeAll { $0.id == action.id }
+        undoOffers.removeAll { $0.action.id == action.id } // moved again since, or put back
         promptForPlan(after: action)
         awaitingBoard.append(action)
         Task { await refresh() }
@@ -491,6 +537,7 @@ final class PagingViewModel: ObservableObject {
         guard let facility else { return }
         awaitingBoard = []
         notYetOnBoard = []
+        for index in undoOffers.indices { undoOffers[index].off.settle(on: facility) }
 
         let confirmed = failures.filter { $0.action.standing(on: facility) == .done }.map(\.action)
         failures.removeAll { confirmed.contains($0.action) }
@@ -541,6 +588,16 @@ final class PagingViewModel: ObservableObject {
             try await api.moveOffPosition(initials: controller.initials)
         case .moveOffPosition(.team(let unit)):
             try await api.moveTeamOffPosition(id: unit.id)
+        case .putBack(let off):
+            // The board was looked at a moment ago. `seen` lets the server refuse if one of
+            // them has changed even since then.
+            let seen = revs(of: off.was.members)
+            switch off.was {
+            case .controller(let controller):
+                try await api.moveOnPosition(initials: controller.initials, position: off.position, seen: seen)
+            case .team(let unit):
+                try await api.moveTeamOnPosition(id: unit.id, position: off.position, seen: seen)
+            }
         case .signIn(let controllers, _):
             try await api.signIn(initials: controllers.map(\.initials))
         case .signOut(let controllers, _):
@@ -566,6 +623,16 @@ final class PagingViewModel: ObservableObject {
                 messageId: message.id, initials: controllers.map(\.initials)
             )
         }
+    }
+
+    /// Each one's `rev` on the board, by initials. Nil if an older server sends none.
+    private func revs(of people: [Controller]) -> [String: String]? {
+        var revs: [String: String] = [:]
+        for person in people {
+            guard let rev = getController(withInitials: person.initials)?.rev else { return nil }
+            revs[person.initials] = rev
+        }
+        return revs
     }
 
     // MARK: - Lookups

@@ -131,9 +131,10 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "controllers/\(pathSafe(initials))/beback", method: "DELETE")
     }
 
-    /// `POST /controllers/{initials}/position {position?}` — move on position.
-    func moveOnPosition(initials: String, position: String?) async throws {
-        let body: [String: Any] = position.map { ["position": $0] } ?? [:]
+    /// `POST /controllers/{initials}/position {position?, seen?}` — move on position. With
+    /// `seen`, the `rev` of each person as the board showed them: 409 `changed` if one differs.
+    func moveOnPosition(initials: String, position: String?, seen: [String: String]? = nil) async throws {
+        let body = positionBody(position, seen: seen)
         _ = try await send(path: "controllers/\(pathSafe(initials))/position", method: "POST", body: body)
     }
 
@@ -152,6 +153,14 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(
             path: "controllers/\(pathSafe(initials))/beback/acknowledge", method: "POST", body: body
         )
+    }
+
+    /// Older servers ignore `seen`.
+    private func positionBody(_ position: String?, seen: [String: String]?) -> [String: Any] {
+        var body: [String: Any] = [:]
+        if let position { body["position"] = position }
+        if let seen { body["seen"] = ["people": seen] }
+        return body
     }
 
     // MARK: - R2 console surface: canned messages
@@ -197,9 +206,9 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "teams/\(id)/beback", method: "DELETE")
     }
 
-    /// `POST /teams/{id}/position {position?}` — move both members on position.
-    func moveTeamOnPosition(id: Int, position: String?) async throws {
-        let body: [String: Any] = position.map { ["position": $0] } ?? [:]
+    /// `POST /teams/{id}/position {position?, seen?}` — move both members on position.
+    func moveTeamOnPosition(id: Int, position: String?, seen: [String: String]? = nil) async throws {
+        let body = positionBody(position, seen: seen)
         _ = try await send(path: "teams/\(id)/position", method: "POST", body: body)
     }
 

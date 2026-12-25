@@ -71,6 +71,73 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(withApp.contains("No app, call"), withApp) // the team's chip still names HD
     }
 
+    // MARK: - Undo
+
+    private func boardWithUndo(_ initials: [String], undoTime: TimeInterval = 600, text: DynamicTypeSize = .large) async throws {
+        let viewModel = try await Invented.takingOff(initials, at: now, undoTime: undoTime, server: server)
+        if undoTime == 0 {
+            for _ in 0..<200 where !viewModel.undoOffers.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        }
+        try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), text: text)
+    }
+
+    /// The same board with the notice and without: every row that can still be seen is where it was.
+    func testUndoMovesNothingOnTheBoard() async throws {
+        try await boardWithUndo(["OP"], undoTime: 0)
+        let without = try await stage.buttons()
+        XCTAssertFalse(without.text.contains("Undo"), without.text)
+        try await boardWithUndo(["OP"])
+        let with = try await stage.buttons()
+        for words in ["OP is off LC1", "If you undo, the time on LC1 starts again", "Undo"] {
+            XCTAssertTrue(with.text.contains(words), "no \(words) in: \(with.text)")
+        }
+        for words in ["ON POSITION", "AVAILABLE", "Rhea Tolland", "Kit Ellery", "Quill Underhay", "Emery Fallon"] {
+            let before = try XCTUnwrap(without.box { $0.hasPrefix(words) }, "\(words) in: \(without.text)")
+            let after = try XCTUnwrap(with.box { $0.hasPrefix(words) }, "\(words) in: \(with.text)")
+            XCTAssertEqual(before.midX, after.midX, accuracy: 1, words)
+            XCTAssertEqual(before.midY, after.midY, accuracy: 1, words)
+        }
+    }
+
+    func testEachUndoNamesWhomItIsFor() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            try await boardWithUndo(["OP", "RT"], text: size)
+            let text = try await stage.buttons().text
+            for words in ["OP is off LC1", "RT is off GC1", "Undo"] {
+                XCTAssertTrue(text.contains(words), "\(size): no \(words) in: \(text)")
+            }
+        }
+    }
+
+    /// A tap that misses the button must not reach the row behind the notice.
+    func testTheNoticeKeepsTapsFromTheRowsBehindIt() async throws {
+        func reachesARow(at point: CGPoint) -> Bool {
+            var view = stage.touched(at: point)
+            while let current = view {
+                if current is UICollectionView { return true }
+                view = current.superview
+            }
+            return false
+        }
+        func waitForTaps(at point: CGPoint) async throws {
+            // Nothing takes taps for the first half second.
+            for _ in 0..<60 where !reachesARow(at: point) { try await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        try await boardWithUndo(["OP"])
+        let buttons = try await stage.buttons()
+        let title = try XCTUnwrap(buttons.box { $0.hasPrefix("OP is off LC1") }, buttons.text)
+        let notice = CGPoint(x: title.midX, y: title.midY)
+        let row = try XCTUnwrap(buttons.box { $0.hasPrefix("Rhea Tolland") }, buttons.text)
+        try await waitForTaps(at: CGPoint(x: row.midX, y: row.midY))
+        XCTAssertTrue(reachesARow(at: CGPoint(x: row.midX, y: row.midY)), "This would not notice a tap on a row")
+        XCTAssertFalse(reachesARow(at: notice))
+
+        // The list goes on behind it.
+        try await boardWithUndo(["OP"], undoTime: 0)
+        try await waitForTaps(at: notice)
+        XCTAssertTrue(reachesARow(at: notice), "Nothing lies behind the notice, so this shows nothing")
+    }
+
     // MARK: - The 13 inch iPad
 
     /// Larger while everyone fits; with 13 rows on position and 12 available, the usual
