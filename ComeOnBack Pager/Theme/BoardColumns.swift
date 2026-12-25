@@ -25,6 +25,27 @@ enum BoardColumns {
     static let spacing = Spacing.md
     /// Vertical gap between row cards.
     static let rowGap = BoardFit.rowGap
+
+    /// What the other columns leave of the list's `width`. Titles and rows both take exactly
+    /// this: left to find their own, they differ by the arrow `List` adds to a row's end.
+    static func controller(in width: CGFloat, scale: CGFloat, textSize: DynamicTypeSize) -> CGFloat {
+        let others = (action + time + position + plan + status) * scale + spacing * 6
+        let arrow: CGFloat = textSize.isAccessibilitySize ? 44 : 26 // at most; it grows with the text
+        let left = width - Spacing.md * 2 - arrow - others
+        return min(max(left, controllerMin * scale), controllerMax * scale)
+    }
+}
+
+private struct ControllerWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    /// The controller column's width on the board. Nil where a row stands alone.
+    var controllerWidth: CGFloat? {
+        get { self[ControllerWidthKey.self] }
+        set { self[ControllerWidthKey.self] = newValue }
+    }
 }
 
 extension View {
@@ -63,10 +84,11 @@ extension View {
 
 private struct ControllerColumn: ViewModifier {
     @Environment(\.boardScale) private var scale
+    @Environment(\.controllerWidth) private var width
 
     func body(content: Content) -> some View {
         content.frame(
-            minWidth: BoardColumns.controllerMin * scale, maxWidth: BoardColumns.controllerMax * scale,
+            minWidth: width ?? BoardColumns.controllerMin * scale, maxWidth: width ?? BoardColumns.controllerMax * scale,
             alignment: .leading
         )
     }
@@ -110,8 +132,8 @@ struct BoardColumnHeader: View {
             Spacer(minLength: 0)
         }
         .shrinksToFit()
-        // Row content starts at the list inset (md) plus the card's own padding (md).
-        .padding(.horizontal, Spacing.md * 2)
+        // The rows' own inset, see `boardRowCard`.
+        .padding(.horizontal, Spacing.md)
     }
 }
 

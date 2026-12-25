@@ -56,6 +56,21 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(board(), "board-accessibility5", at: .accessibility5, contains: boardText)
     }
 
+    /// At 1024 points the controller column has less room than it wants, at 1194 it has all.
+    func testColumnTitlesStandOverTheirData() async throws {
+        for width: CGFloat in [1024, 1194] {
+            try await show(board(), width: width)
+            let (image, _) = try await read(until: ["10:10", "Alexandria", "BE-BACK", "CONTROLLER"])
+            attach(image, "columns-\(Int(width))")
+            let words = try PictureButtons(XCTUnwrap(image.cgImage), size: image.size)
+            func box(_ word: String) throws -> CGRect {
+                try XCTUnwrap(words.box { $0.hasPrefix(word) }, "\(width): no \(word) in: \(words.text)")
+            }
+            XCTAssertEqual(try box("CONTROLLER").minX, try box("Alexandria").minX, accuracy: 3, "\(width)")
+            XCTAssertEqual(try box("BE-BACK").midX, try box("10:10").midX, accuracy: 3, "\(width)")
+        }
+    }
+
     func testBannersOnTheBoardAndInAScreen() async throws {
         let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now }, noticeDelay: 0)
         await viewModel.refresh()

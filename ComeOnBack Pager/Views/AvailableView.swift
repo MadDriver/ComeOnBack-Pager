@@ -14,8 +14,18 @@ import SwiftUI
 
 struct AvailableView: View {
     @EnvironmentObject var pagingVM: PagingViewModel
+    @Environment(\.boardScale) private var scale
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        GeometryReader { geometry in
+            board.environment(
+                \.controllerWidth, BoardColumns.controller(in: geometry.size.width, scale: scale, textSize: textSize)
+            )
+        }
+    }
+
+    private var board: some View {
         VStack(spacing: Spacing.sm) {
             BoardSectionTitle(title: "Available", count: pagingVM.availableItems.count)
 
@@ -33,7 +43,7 @@ struct AvailableView: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     @ViewBuilder
