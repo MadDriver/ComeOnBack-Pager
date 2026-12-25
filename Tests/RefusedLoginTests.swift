@@ -93,7 +93,7 @@ final class RefusedLoginTests: XCTestCase {
 
     func testTheLoginIsKeptWhileItCannotBeRenewed() async throws {
         server.refusals = [old: unknown]
-        for reason in [OAuthError.network, .server(status: 503), .malformedResponse] {
+        for reason in [OAuthError.network, .server(status: 503), .server(status: 429), .malformedResponse] {
             signIn.answer = .failure(reason)
             let before = server.writes.count
 
@@ -133,13 +133,81 @@ final class RefusedLoginTests: XCTestCase {
         XCTAssertEqual(signedOut.count, 0)
     }
 
-    func testARequestWithoutALoginSignsOutAtOnce() async {
+    func testAnyOtherRefusalIsRenewedToo() async {
         server.refusals = [old: .error(401, code: "token_missing", message: "No.")]
 
         await viewModel.refresh()
 
-        XCTAssertEqual(signIn.used, [])
-        XCTAssertEqual(signedOut.count, 1)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(signIn.used, ["R1"])
+        XCTAssertEqual(signedOut.count, 0)
+    }
+
+    /// Every token looks expired to it, a new one too.
+    func testAWorkstationWhoseClockIsAheadDoesNotRenewForTheRepeatedPageAgain() async throws {
+        let first = StubTokens.make("first", expiresIn: -60)
+        let second = StubTokens.make("second", expiresIn: -60)
+        try store.save(StoredTokens(accessToken: first, refreshToken: "R1"))
+        signIn.answer = .success(RawTokens(accessToken: second, refreshToken: "R2", expiresIn: 3600))
+        server.refusals = [second: unknown]
+
+        _ = await pageCD()
+
+        XCTAssertEqual(server.writes.count, 2)
+        XCTAssertEqual(signIn.used, ["R1", "R2"], "Before the page, and once it was refused.")
+    }
+
+    // MARK: - Enrolled as another console while a request is under way
+
+    private let next = StoredTokens(accessToken: StubTokens.make("next", account: "2"), refreshToken: "R9")
+
+    func testTheNextEnrollmentIsNeitherUsedNorEnded() async throws {
+        for (refused, sent) in [(old, [old]), (new, [old, new])] {
+            try store.save(StoredTokens(accessToken: old, refreshToken: "R1"))
+            server.refusals = [old: unknown, new: unknown]
+            server.onRefusal = { [store, next] in if $0.token == refused { try? store!.save(next) } }
+            let before = server.writes.count
+
+            let done = await pageCD()
+
+            XCTAssertFalse(done)
+            XCTAssertEqual(server.writes.dropFirst(before).map(\.token), sent)
+            XCTAssertEqual(signedOut.count, 0)
+            XCTAssertEqual(try store.load(), next)
+            XCTAssertEqual(viewModel.failures.last?.outcomeUnknown, false, "It was refused, so it did not go out.")
+        }
+    }
+
+    func testARenewalThatOutlivesItsEnrollmentLeavesTheNextOneAlone() async throws {
+        let renewed = signIn.answer
+        for answer in [renewed, .failure(.invalidGrant)] {
+            try store.save(StoredTokens(accessToken: old, refreshToken: "R1"))
+            signIn.answer = answer
+            signIn.enrollment = RawTokens(accessToken: next.accessToken, refreshToken: next.refreshToken, expiresIn: 3600)
+            let ended = Counter()
+            let auth = AuthManager(oauth: signIn, store: store, onInvalidated: { ended.add() })
+            let before = signIn.used.count
+            let renewal = Task { [old] in await auth.validAccessToken(previous: old) }
+            while signIn.used.count == before { try await Task.sleep(nanoseconds: 1_000_000) }
+
+            await auth.revokeAndClear()
+            _ = await auth.exchange(code: "c", verifier: "v")
+
+            guard case .failed = await renewal.value else { return XCTFail("\(answer)") }
+            XCTAssertEqual(try store.load(), next, "\(answer)")
+            XCTAssertEqual(ended.count, 0, "\(answer)")
+        }
+    }
+
+    func testARenewalDoesNotUndoASignOut() async throws {
+        let auth = AuthManager(oauth: signIn, store: store)
+        let renewal = Task { [old] in await auth.validAccessToken(previous: old) }
+        while signIn.used.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+
+        await auth.revokeAndClear()
+        _ = await renewal.value
+
+        XCTAssertNil(try store.load())
     }
 }
 
@@ -148,6 +216,7 @@ private final class StubSignIn: OAuthTokenClient, @unchecked Sendable {
     private let lock = NSLock()
     private var shown: [String] = []
     private var result: Result<RawTokens, OAuthError>
+    private var enrolled: RawTokens?
 
     init(answer: Result<RawTokens, OAuthError>) { result = answer }
 
@@ -157,12 +226,21 @@ private final class StubSignIn: OAuthTokenClient, @unchecked Sendable {
         set { lock.withLock { result = newValue } }
     }
 
+    /// What enrolling gives; nil fails it.
+    var enrollment: RawTokens? {
+        get { lock.withLock { enrolled } }
+        set { lock.withLock { enrolled = newValue } }
+    }
+
     func refresh(refreshToken: String) async throws -> RawTokens {
         lock.withLock { shown.append(refreshToken) }
         try await Task.sleep(nanoseconds: 100_000_000)
         return try answer.get()
     }
-    func exchangeCode(code: String, verifier: String) async throws -> RawTokens { throw OAuthError.network }
+    func exchangeCode(code: String, verifier: String) async throws -> RawTokens {
+        guard let enrollment else { throw OAuthError.network }
+        return enrollment
+    }
     func revoke(refreshToken: String) async throws {}
 }
 

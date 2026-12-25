@@ -41,6 +41,7 @@ final class StubServer: @unchecked Sendable {
     private var boardGateValue: DispatchSemaphore?
     private var writeHook: (@Sendable () -> Void)?
     private var refusedTokens: [String: StubResponse] = [:]
+    private var refusalHook: (@Sendable (RecordedRequest) -> Void)?
 
     /// The answer to `GET /api/v3/TST`.
     var board: StubResponse {
@@ -76,6 +77,11 @@ final class StubServer: @unchecked Sendable {
         get { lock.withLock { refusedTokens } }
         set { lock.withLock { refusedTokens = newValue } }
     }
+    /// Runs before a refusal is sent, for what happens while the request is under way.
+    var onRefusal: (@Sendable (RecordedRequest) -> Void)? {
+        get { lock.withLock { refusalHook } }
+        set { lock.withLock { refusalHook = newValue } }
+    }
 
     var requests: [RecordedRequest] { lock.withLock { recorded } }
     var writes: [RecordedRequest] { requests.filter { !$0.path.isEmpty } }
@@ -84,6 +90,7 @@ final class StubServer: @unchecked Sendable {
     fileprivate func answer(_ request: RecordedRequest) -> StubResponse {
         if let refusal = request.token.flatMap({ refusals[$0] }) {
             lock.withLock { recorded.append(request) }
+            onRefusal?(request)
             return refusal
         }
         if request.path.isEmpty {
@@ -184,9 +191,9 @@ struct StubTokens: AccessTokenProviding {
 
     static let token = make("1")
 
-    static func make(_ id: String) -> String {
-        let expiry = Int(Date().timeIntervalSince1970) + 3600
-        let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry),"jti":"\#(id)"}"#.utf8).base64EncodedString()
+    static func make(_ id: String, account: String = "1", expiresIn: Int = 3600) -> String {
+        let expiry = Int(Date().timeIntervalSince1970) + expiresIn
+        let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry),"jti":"\#(id)","sub":"\#(account)"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
