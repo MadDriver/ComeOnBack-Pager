@@ -26,6 +26,7 @@ env:
   XCODEGEN_VERSION: 2.49.1
   XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
 
+# What the steps run is in `check`, which does the same on any Mac.
 jobs:
   test:
     runs-on: macos-15
@@ -46,9 +47,7 @@ jobs:
         run: echo "The pull request passed this job on identical code."
       - name: Test the scripts that decide what is skipped and released
         if: steps.scope.outputs.code != 'false'
-        run: |
-          .github/scripts/ci-once-test.sh
-          .github/scripts/ci-gate-test.sh
+        run: ./check --step scripts
 
       # The simulator's first start keeps all three processors busy until the tests begin, and
       # indexing the new files took an eighth of them.
@@ -71,29 +70,20 @@ jobs:
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" ./check --step generate
 
-      # Simulator names change with the runner image, so take any iPad on a runtime
-      # Xcode 16 supports. Not started ahead: that slows the build by more than it saves.
-      # The diagnostics are a system report after a failure: half a minute, and nobody gets it.
       - name: Build Debug and run the unit tests (simulator, unsigned)
         if: steps.scope.outputs.code != 'false'
-        run: |
-          set -euo pipefail
-          UDID=$(xcrun simctl list devices available -j | jq -r '
-            [.devices | to_entries[] | select(.key | contains("iOS-18")) | .value[]
-             | select(.name | startswith("iPad"))][0].udid // empty')
-          [ -n "$UDID" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
-          xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
-            -destination "platform=iOS Simulator,id=$UDID" \
-            -resultBundlePath Tests.xcresult \
-            -collect-test-diagnostics never \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO test
+        run: ./check --step unit-tests
+
+      - name: Count the tests
+        if: steps.scope.outputs.code != 'false'
+        run: ./check --step test-count
 
       # What BoardRenderingTests drew (made-up data), for looking at a layout change.
       - name: Export the rendered screens
         if: always() && steps.scope.outputs.code != 'false'
-        run: xcrun xcresulttool export attachments --path Tests.xcresult --output-path screens
+        run: xcrun xcresulttool export attachments --path DerivedData/Tests.xcresult --output-path screens
 
       - uses: actions/upload-artifact@v4
         if: always() && steps.scope.outputs.code != 'false'
@@ -150,14 +140,11 @@ jobs:
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" ./check --step generate
 
       - name: Build Release (device SDK, unsigned)
         if: steps.scope.outputs.code != 'false'
-        run: |
-          xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
-            -destination 'generic/platform=iOS' \
-            -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+        run: ./check --step release-build
 
       - name: Leave a proof for main
         if: steps.scope.outputs.proof != ''
