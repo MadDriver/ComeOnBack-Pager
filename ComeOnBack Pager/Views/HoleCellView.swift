@@ -10,6 +10,7 @@
 import SwiftUI
 
 struct HoleCellView: View {
+    @Environment(\.boardScale) private var scale
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var plan: PlannedPosition
@@ -18,27 +19,28 @@ struct HoleCellView: View {
         HStack(spacing: BoardColumns.spacing) {
             Image(systemName: "calendar.badge.clock")
                 .foregroundColor(.pendingOrange)
-                .frame(width: BoardColumns.action)
+                .accessibilityLabel("Plan")
+                .frame(width: BoardColumns.action * scale)
 
             Text(plan.position)
                 .font(.title3).bold()
                 .controllerColumn()
 
             RecallTimeLabel(time: displayTime(plan.time), at: pagingVM.moment(of: plan))
-                .frame(width: BoardColumns.time)
+                .frame(width: BoardColumns.time * scale)
 
-            Text("UNASSIGNED")
-                .font(.caption).bold()
+            Text("Nobody assigned")
+                .font(.subheadline.weight(.semibold))
                 .foregroundColor(.pendingOrange)
                 .padding(.horizontal, Spacing.sm).padding(.vertical, 3)
-                .overlay(Capsule().stroke(Color.pendingOrange, lineWidth: 1))
-                .frame(width: BoardColumns.position + BoardColumns.plan + BoardColumns.status + BoardColumns.spacing * 2,
+                .overlay(Capsule().stroke(Color.pendingOrange, lineWidth: 1.5))
+                .frame(width: BoardColumns.position * scale + BoardColumns.plan * scale + BoardColumns.status * scale + BoardColumns.spacing * 2,
                        alignment: .leading)
 
             Spacer(minLength: 0)
         }
         .shrinksToFit()
-        .frame(minHeight: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight * scale)
     }
 }
 

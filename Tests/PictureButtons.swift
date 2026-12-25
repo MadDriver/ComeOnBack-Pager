@@ -7,6 +7,7 @@
 //
 
 import CoreGraphics
+import Foundation
 import Vision
 
 struct PictureButtons {
@@ -46,6 +47,36 @@ struct PictureButtons {
     func frame(where matches: (String) -> Bool) -> CGRect? {
         guard let box = words.first(where: { matches($0.text) })?.box else { return nil }
         return filledShape(at: Int(box.midX), Int(box.minY) - 3)
+    }
+
+    /// How high the words are that match, in points.
+    func height(where matches: (String) -> Bool) -> CGFloat? {
+        words.first(where: { matches($0.text) })?.box.height
+    }
+
+    /// How well the words on a button stand out from its fill, as a contrast ratio: the
+    /// fill is what lies just above the words, the ink whatever among them differs most.
+    func contrast(where matches: (String) -> Bool) -> Double? {
+        guard let box = words.first(where: { matches($0.text) })?.box else { return nil }
+        let above = (x: Int(box.midX), y: Int(box.minY) - 3)
+        guard (0..<width).contains(above.x), (0..<height).contains(above.y) else { return nil }
+        let fill = luminance(at: above.x, above.y)
+        var best = 1.0
+        for y in max(0, Int(box.minY))..<min(height, Int(box.maxY)) {
+            for x in max(0, Int(box.minX))..<min(width, Int(box.maxX)) {
+                let ink = luminance(at: x, y)
+                best = max(best, (max(fill, ink) + 0.05) / (min(fill, ink) + 0.05))
+            }
+        }
+        return best
+    }
+
+    private func luminance(at x: Int, _ y: Int) -> Double {
+        let linear = (0..<3).map { channel -> Double in
+            let value = Double(pixels[(y * width + x) * 4 + channel]) / 255
+            return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
     }
 
     /// The box around all points connected to this one that have its color.

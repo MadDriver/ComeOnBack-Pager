@@ -24,10 +24,10 @@ enum BoardJSON {
     /// `minute` sets how long they have been in this status, `signedIn` this sign-in.
     static func controller(
         _ initials: String, _ status: String, page: String? = nil, dueAt: String? = nil, for position: String? = nil,
-        acknowledged: Bool = false, on at: String? = nil, minute: Int = 0, signedIn: Int = 0,
-        name: String? = nil
+        acknowledged: Bool = false, timeAcknowledged: Bool? = nil, positionAcknowledged: Bool? = nil,
+        on at: String? = nil, minute: Int = 0, signedIn: Int = 0, name: String? = nil, hasApp: Bool = true
     ) -> String {
-        var fields = [#""initials":"\#(initials)","status":"\#(status)","registered":true,"area":"A""#]
+        var fields = [#""initials":"\#(initials)","status":"\#(status)","registered":\#(hasApp),"area":"A""#]
         if status != "NOT_SIGNED_IN" {
             fields.append(String(format: #""atTime":"2026-01-01T10:%02d:00Z""#, minute))
             fields.append(String(format: #""signInTime":"2026-01-01T09:%02d:00Z""#, signedIn))
@@ -35,7 +35,9 @@ enum BoardJSON {
         if let page {
             let forPosition = position.map { #","forPosition":"\#($0)""# } ?? ""
             let due = dueAt.map { #","dueAt":"\#($0)""# } ?? ""
-            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(forPosition)\#(due)}"#)
+            let parts = (timeAcknowledged.map { #","timeAcknowledged":\#($0)"# } ?? "")
+                + (positionAcknowledged.map { #","positionAcknowledged":\#($0)"# } ?? "")
+            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(parts)\#(forPosition)\#(due)}"#)
         }
         if let at { fields.append(#""position":"\#(at)""#) }
         if let name { fields.append(#""name":"\#(name)""#) }
@@ -66,3 +68,16 @@ func moment(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
 func setIPadZone(_ name: String) { NSTimeZone.default = TimeZone(identifier: name)! }
 func restoreIPadZone() { NSTimeZone.default = systemZone }
 private let systemZone = NSTimeZone.system
+
+/// A clock a test can move.
+final class MovableClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ date: Date) { self.date = date }
+
+    var now: Date {
+        get { lock.withLock { date } }
+        set { lock.withLock { date = newValue } }
+    }
+}

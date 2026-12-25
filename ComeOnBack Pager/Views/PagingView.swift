@@ -15,11 +15,6 @@ import SwiftUI
 import OSLog
 
 /// What a page acts on: one controller, or a training team (paged in lockstep).
-enum PageTarget: Hashable {
-    case controller(Controller)
-    case team(TeamUnit)
-}
-
 enum TimeASAPPicker: CaseIterable, Identifiable {
     case normal
     case asap
@@ -47,6 +42,7 @@ struct PagingView: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "PagingView")
 
     @Environment(\.dismiss) var dismiss
+    @Environment(\.formClosed) private var formClosed
     @EnvironmentObject var pagingVM: PagingViewModel
 
     // The current selected time/position
@@ -77,10 +73,10 @@ struct PagingView: View {
         }
     }
     private var isTeam: Bool { if case .team = target { return true }; return false }
-    /// Teams always "page" (both members are rostered/registered-agnostic); a lone
-    /// unregistered controller is "assigned" and alerted by phone.
-    private var registered: Bool { isTeam ? true : lead.registered }
-    private var label: String { target.label }
+    /// "AB", or "WM instructs HD" as on the board.
+    private var label: String { target.phrase }
+    /// Whoever of them has no app is paged all the same, and has to be called.
+    private var withoutApp: [String] { (pagingVM.facility?.current(target) ?? target).withoutApp }
 
     // Page and cancel share an id, as do move on and move off, so one of each covers both.
     private var pageInFlight: Bool { pagingVM.isRunning(.cancelPage(target)) }
@@ -96,7 +92,7 @@ struct PagingView: View {
         beBackTimeString != nil
     }
     var beBackText: String {
-        let verb = registered ? "Page" : "Assign"
+        let verb = "Page"
         guard let time = beBackTimeString else { return "\(verb) \(label)" }
         // "at" reads right only for clock times — sentinels flow directly
         // ("Page BB ASAP", not "Page BB at ASAP").
@@ -118,6 +114,7 @@ struct PagingView: View {
         .frame(maxHeight: .infinity)
         .padding()
         .onAppear { openedOn = openedOn ?? pagingVM.facility }
+        .onDisappear(perform: formClosed)
         .actionBanners(ownActions: ownActions) { dismiss() }
         .navigationBarBackButtonHidden()
         .toolbar {
@@ -135,6 +132,7 @@ struct PagingView: View {
                     .font(.title2).bold()
                     .lineLimit(2).minimumScaleFactor(0.3)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
                 PickedTimeOnThisIPad(at: beBackAt)
             }
 
@@ -165,14 +163,11 @@ struct PagingView: View {
 
             pageButtons
 
-            if isTeam {
-                teamSecondaryActions
-            } else if !registered {
-                Label("\(label) is not registered — page them via the phone system.",
-                      systemImage: "phone.fill")
-                    .foregroundColor(.pendingOrange)
-                    .font(.callout)
+            if !withoutApp.isEmpty {
+                Label("No app, call \(withoutApp.joined(separator: " and ")).", systemImage: "iphone.slash")
+                    .font(.callout.weight(.semibold))
             }
+            if isTeam { teamSecondaryActions }
         } // VStack
         .onChange(of: timePicker) { _ in
             switch timePicker {
@@ -204,11 +199,11 @@ struct PagingView: View {
     /// row is too narrow for the text size.
     private var pageButtons: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.xl) {
+            HStack(spacing: Spacing.xl * 2) {
                 cancelButton
                 pageButton.frame(minWidth: 200)
             }
-            VStack(spacing: Spacing.xl) {
+            VStack(spacing: Spacing.xl + Spacing.lg) {
                 pageButton
                 cancelButton
             }
@@ -219,11 +214,13 @@ struct PagingView: View {
     /// this is open, and "Page" must not move from under a finger to make room.
     private var cancelButton: some View {
         let isPaged = lead.status == .PAGED_BACK
-        return Button(role: .destructive, action: cancelPage) {
-            Label("Cancel page", systemImage: "trash")
+        // Quiet, not red: red is kept for a late page.
+        return Button(action: cancelPage) {
+            Label("Cancel page", systemImage: "bell.slash")
                 .frame(minHeight: 56)
         }
         .buttonStyle(.bordered)
+        .tint(.primary)
         .controlSize(.large)
         .disabled(pageInFlight || !isPaged)
         .opacity(isPaged ? 1 : 0)
@@ -234,12 +231,12 @@ struct PagingView: View {
         Button(action: pageBack) {
             HStack {
                 if pageInFlight { ProgressView() }
-                Text(registered ? "Page" : "Assign")
+                Text("Page")
             }
             .font(.title3.bold())
             .frame(maxWidth: .infinity, minHeight: 56)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.main)
         .controlSize(.large)
         .disabled(!isSubmittable)
     }
@@ -258,15 +255,18 @@ struct PagingView: View {
             .controlSize(.large)
             .disabled(teamActionInFlight)
 
-            Button(role: .destructive) {
+            Button {
                 split()
             } label: {
                 Label("Split team", systemImage: "person.2.slash")
             }
             .buttonStyle(.bordered)
+            .tint(.primary)
             .controlSize(.large)
             .disabled(teamActionInFlight)
         }
+        // Clear of "Cancel page" above.
+        .padding(.top, Spacing.xl)
     }
 
     /// Teams-only: shown when the team is plugged in together — move off / split.
@@ -277,7 +277,8 @@ struct PagingView: View {
                 .font(.largeTitle).bold()
             Text("On position\(lead.position.map { " \($0)" } ?? "")")
                 .font(.title2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.quiet)
+                .padding(.bottom, Spacing.lg)
             Button {
                 performThenClose(.moveOffPosition(targetAsOpened))
             } label: {
@@ -285,40 +286,49 @@ struct PagingView: View {
                     .font(.title3.bold())
                     .frame(maxWidth: 400, minHeight: 64)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.main)
             .controlSize(.large)
             .disabled(teamActionInFlight)
-            Button(role: .destructive) {
+            Button {
                 split()
             } label: {
                 Label("Split team", systemImage: "person.2.slash")
+                    .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
+            .tint(.primary)
             .controlSize(.large)
             .disabled(teamActionInFlight)
+            .padding(.top, Spacing.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder
     private var asapView: some View {
-        sentinelCircle(text: "ASAP", fill: .red)
+        sentinelCircle(text: "ASAP", meaning: "As soon as possible")
     }
 
-    @ViewBuilder
     private var soonView: some View {
-        sentinelCircle(text: "SOON", fill: .pendingOrange)
+        sentinelCircle(text: "SOON", meaning: "Soon, at no set time")
     }
 
-    private func sentinelCircle(text: String, fill: Color) -> some View {
+    /// Plain: the urgency is in the word, and red is kept for a late page.
+    private func sentinelCircle(text: String, meaning: String) -> some View {
         ZStack {
-            Circle().fill(fill)
-            Text(text).font(.title).bold().foregroundColor(.white)
+            Circle().fill(Color.tileFill)
+            Circle().strokeBorder(Color.primary, lineWidth: 2)
+            VStack(spacing: Spacing.xs) {
+                Text(text).font(.largeTitle.bold())
+                Text(meaning).font(.callout).foregroundStyle(Color.quiet)
+            }
+            .shrinksToFit()
+            .padding(Spacing.lg)
         }
         .frame(maxWidth: 220)
         .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .padding(.top, Spacing.sm)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder

@@ -44,7 +44,7 @@ struct SignInScreen: View {
                 if let facility = pagingVM.facility {
                     if facility.areas.count > 1 {
                         HStack {
-                            Picker("Select Area", selection: $filteredArea) {
+                            Picker("Area", selection: $filteredArea) {
                                 ForEach(facility.areas) { area in
                                     Text("\(area.name)")
                                         .tag(area as Area?)
@@ -52,34 +52,43 @@ struct SignInScreen: View {
                             }
                             .pickerStyle(.segmented)
                             
-                            Button("Clear") { filteredArea = nil }
+                            Button("All areas") { filteredArea = nil }
                         } //HStack
+                        .padding(.horizontal)
                     } // if facility.areas.count > 1
                 } // facility = pagingVM.facility
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: Spacing.lg) {
                         ForEach(controllers) { controller in
-                            SelectableChip(label: controller.initials, selected: selectedInitials.contains(controller.initials))
-                                .onTapGesture { selectedInitials.formSymmetricDifference([controller.initials]) }
+                            Button {
+                                selectedInitials.formSymmetricDifference([controller.initials])
+                            } label: {
+                                SelectableChip(label: controller.initials, detail: controller.name,
+                                               selected: selectedInitials.contains(controller.initials))
+                            }
+                            .buttonStyle(.plain)
 
                         }
                     }  // LazyVGrid
+                    .padding(.horizontal)
+                    if controllers.isEmpty {
+                        ContentUnavailableFallback(
+                            text: pagingVM.notSignedIn.isEmpty ? "Everybody is signed in." : "Nobody matches."
+                        )
+                    }
                 } // Scrollview
 
-                HStack(spacing: 200) {
-                    Button("Cancel", role: .cancel, action: dismissSignInSheet)
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                    Button(selection.buttonTitle("Sign in"), action: signInControllers)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(pagingVM.isRunning(signInAction) || selection.controllers.isEmpty)
-                }
+                FormButtons(
+                    cancel: dismissSignInSheet, title: selection.buttonTitle("Sign in"), action: signInControllers,
+                    disabled: pagingVM.isRunning(signInAction) || selection.controllers.isEmpty
+                )
             } // V Stack
             .padding(.top)
             .actionBanners(ownActions: [signInAction]) { dismiss() }
+            .navigationTitle("Sign in")
+            .navigationBarTitleDisplayMode(.inline)
         } // Nav Stack
-        .searchable(text: $searchInitials)
+        .searchable(text: $searchInitials, prompt: "Initials")
         .task {
             await pagingVM.refresh()
         }
@@ -105,3 +114,38 @@ struct SignInView_Previews: PreviewProvider {
     }
 }
 #endif
+
+/// Cancel and the main button of a roster screen: the main one on the right, well apart, and
+/// below each other when the text is too large for one row.
+struct FormButtons: View {
+    let cancel: () -> Void
+    let title: String
+    let action: () -> Void
+    let disabled: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.xl * 4) { cancelButton; mainButton }
+            VStack(spacing: Spacing.lg) { mainButton; cancelButton }
+        }
+        .padding(.horizontal)
+        .padding(.bottom, Spacing.sm)
+    }
+
+    private var cancelButton: some View {
+        Button(role: .cancel, action: cancel) {
+            Text("Cancel").frame(minWidth: 120, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+    }
+
+    private var mainButton: some View {
+        Button(action: action) {
+            Text(title).font(.headline).frame(minWidth: 200, minHeight: 44)
+        }
+        .buttonStyle(.main)
+        .controlSize(.large)
+        .disabled(disabled)
+    }
+}

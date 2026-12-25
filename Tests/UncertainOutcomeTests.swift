@@ -53,6 +53,43 @@ final class UncertainOutcomeTests: XCTestCase {
         XCTAssertEqual(server.writes.count, 1)
     }
 
+    // MARK: - A doubt is kept
+
+    /// The page was sent and its reply lost. Whatever the board shows later, nobody knows
+    /// that it did not go out, so "Not sent" would be false.
+    func testAPageThatMayHaveGoneOutIsNeverCalledNotSent() async throws {
+        let changes = [
+            "paged for another time": BoardJSON.board(
+                controllers: [BoardJSON.controller("AB", "PAGED_BACK", page: "10:20", for: "LC2", minute: 4)], version: 3
+            ),
+            "the page cancelled": BoardJSON.board(controllers: [BoardJSON.controller("AB", "AVAILABLE", minute: 4)], version: 3),
+        ]
+        for (name, change) in changes {
+            server = StubServer()
+            viewModel = PagingViewModel(api: server.makeClient(), now: { [unowned self] in clock }, noticeDelay: 0.05)
+            server.board = BoardJSON.board(controllers: [abAvailable], version: 1)
+            await viewModel.refresh()
+            let action = try pageAB(at: "10:10")
+            server.write = .offline
+            server.onWrite = { [server] in server!.board = .offline }
+            _ = await viewModel.perform(action)
+            XCTAssertEqual(viewModel.failures.map(\.title), ["May not have gone out: page AB at 10:10 for LC2"], name)
+
+            server.onWrite = nil
+            server.board = change
+            let sentBefore = server.writes.count
+            // The banner still offers "Send again": this board has not arrived yet.
+            await viewModel.retry(try XCTUnwrap(viewModel.failures.first))
+
+            XCTAssertEqual(server.writes.count, sentBefore, "\(name): nothing is sent over a change")
+            let failure = try XCTUnwrap(viewModel.failures.first, name)
+            XCTAssertTrue(failure.outcomeUnknown, name)
+            XCTAssertEqual(failure.title, "May not have gone out: page AB at 10:10 for LC2", name)
+            XCTAssertEqual(viewModel.advice(for: failure), .boardChanged, name)
+            XCTAssertTrue(failure.explanation(.boardChanged).contains("first try may have gone through"), name)
+        }
+    }
+
     // MARK: - Retry
 
     func testRetrySendsAgainWhenNothingHasChanged() async throws {
@@ -271,7 +308,7 @@ final class UncertainOutcomeTests: XCTestCase {
         XCTAssertEqual(viewModel.failure(for: action(overwrite: false))?.code, "plan_exists")
         server.write = .http(500, "")
         await viewModel.perform(action(overwrite: true))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Plan failed: LC2 at 10:40"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["May not be done: plan LC2 at 10:40"])
         XCTAssertNil(viewModel.failures.first?.code)
     }
 
@@ -338,7 +375,7 @@ final class UncertainOutcomeTests: XCTestCase {
         await viewModel.perform(.pairTeam(ojti: people[0], trainee: people[1]))
         server.write = .ok
         await viewModel.perform(.pairTeam(ojti: people[2], trainee: people[3]))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Pair team failed: AB + CD"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: pair AB + CD"])
     }
 
     func testARefusalOfAnEarlierLoginLeavesTheEnrollmentAlone() async throws {

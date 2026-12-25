@@ -45,19 +45,23 @@ struct MessagesView: View {
                 } else if let messages {
                     picker(messages)
                 } else if let loadError {
-                    VStack {
-                        ContentUnavailableFallback(text: loadError)
-                        Button("Retry") { Task { await load() } }
+                    VStack(spacing: Spacing.md) {
+                        Text(loadError)
+                            .foregroundColor(.quiet)
+                            .multilineTextAlignment(.center)
+                        Button("Try again") { Task { await load() } }
                             .buttonStyle(.bordered)
                             .controlSize(.large)
-                            .padding()
                     }
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ContentUnavailableFallback(text: "Loading the messages")
                 }
             }
             .actionBanners(ownActions: [sendAction].compactMap { $0 }) { dismiss() }
-            .navigationTitle("Send Message")
+            .navigationTitle("Send a message")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
@@ -72,7 +76,7 @@ struct MessagesView: View {
         do {
             messages = try await pagingVM.listMessages().sorted { $0.sortOrder < $1.sortOrder }
         } catch {
-            loadError = "Couldn't load messages."
+            loadError = "The messages did not load. Check the connection and try again."
             logger.error("listMessages: \(error)")
         }
     }
@@ -80,7 +84,7 @@ struct MessagesView: View {
     @ViewBuilder
     private func picker(_ messages: [CannedMessage]) -> some View {
         if messages.isEmpty {
-            ContentUnavailableFallback(text: "No canned messages defined. A facility admin can add them.")
+            ContentUnavailableFallback(text: "No messages yet. A facility admin can add them.")
         } else {
             VStack(alignment: .leading) {
                 SectionHeader("Message").padding(.horizontal)
@@ -96,7 +100,7 @@ struct MessagesView: View {
                                     if let phone = message.phoneNumber {
                                         Label(phone, systemImage: "phone.fill")
                                             .font(.caption)
-                                            .foregroundStyle(selected ? Color.onAccent.opacity(0.85) : Color.secondary)
+                                            .foregroundStyle(selected ? Color.onAccent.opacity(0.85) : Color.quiet)
                                     }
                                     Spacer()
                                 }
@@ -114,9 +118,10 @@ struct MessagesView: View {
                     HStack {
                         SectionHeader("Recipients")
                         Spacer()
-                        Button("All") { picked = Set(recipients.map { $0.initials }) }
-                        Button("None") { picked = [] }
+                        Button("Everybody") { picked = Set(recipients.map { $0.initials }) }
+                        Button("Nobody") { picked = [] }
                     }
+                    .buttonStyle(.bordered)
                     .padding([.horizontal, .top])
 
                     LazyVGrid(columns: columns, spacing: 12) {
@@ -139,33 +144,33 @@ struct MessagesView: View {
         } label: {
             SelectableChip(
                 label: controller.initials,
-                icon: controller.registered ? nil : "phone.fill",
-                selected: selected,
-                role: controller.registered ? nil : .pendingOrange
+                icon: controller.registered ? nil : "iphone.slash",
+                selected: selected
             )
+            .accessibilityLabel(controller.initials + (controller.registered ? "" : ", no app"))
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private var sendBar: some View {
-        let unregisteredCount = recipients.filter { picked.contains($0.initials) && !$0.registered }.count
-        VStack(spacing: Spacing.xs) {
-            if unregisteredCount > 0 {
-                Label("\(unregisteredCount) recipient\(unregisteredCount == 1 ? "" : "s") have no app — alert by phone.",
-                      systemImage: "phone.fill")
-                    .font(.caption).foregroundColor(.pendingOrange)
+        let withoutApp = recipients.filter { picked.contains($0.initials) && !$0.registered }.map(\.initials)
+        VStack(spacing: Spacing.sm) {
+            if !withoutApp.isEmpty {
+                Label("No app, call \(withoutApp.joined(separator: ", ")).", systemImage: "iphone.slash")
+                    .font(.callout.weight(.semibold))
             }
             Button {
                 send()
             } label: {
                 HStack {
-                    if sending { ProgressView().tint(.white) }
-                    Text("Send (\(pickedCount))")
+                    if sending { ProgressView() }
+                    Text(pickedCount == 0 ? "Send" : "Send to \(pickedCount)")
                 }
+                .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 56)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.main)
             .controlSize(.large)
             .disabled(sending || selectedMessage == nil || pickedCount == 0)
         }
@@ -174,20 +179,20 @@ struct MessagesView: View {
 
     private func resultsView(_ results: [SendResult]) -> some View {
         VStack {
-            Text("Sent \u{201C}\(selectedMessage?.text ?? "")\u{201D}")
+            Text("\u{201C}\(selectedMessage?.text ?? "")\u{201D}")
                 .font(.headline).padding()
             List(results) { result in
                 HStack {
                     Text(result.initials).bold().frame(width: 50, alignment: .leading)
                     if result.delivered {
-                        Label("sent", systemImage: "checkmark.circle.fill").foregroundColor(.ackGreen)
+                        Label("Sent", systemImage: "checkmark").foregroundColor(.ackGreen)
                     } else {
-                        Label("no app — alert by phone", systemImage: "phone.fill").foregroundColor(.pendingOrange)
+                        Label("No app, call \(result.initials)", systemImage: "iphone.slash").fontWeight(.semibold)
                     }
                 }
             }
             Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.main)
                 .controlSize(.large)
                 .padding()
         }
@@ -207,7 +212,7 @@ struct ContentUnavailableFallback: View {
     var text: String
     var body: some View {
         Text(text)
-            .foregroundColor(.secondary)
+            .foregroundColor(.quiet)
             .multilineTextAlignment(.center)
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)

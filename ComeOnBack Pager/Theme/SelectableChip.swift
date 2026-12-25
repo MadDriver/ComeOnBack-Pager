@@ -36,6 +36,7 @@ struct SelectableChip: View {
         .background(fill)
         .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
         .contentShape(Rectangle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var fill: Color {

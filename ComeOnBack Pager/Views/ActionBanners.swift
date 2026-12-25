@@ -2,9 +2,10 @@
 //  ActionBanners.swift
 //  ComeOnBack Pager
 //
-//  The one place the outcome of a write is reported: failed (red), accepted but not on the
-//  board yet, and, on the board only, the question a page raises about an unassigned plan
-//  (both orange). Also says when the board itself is old. Inline rather than alerts, because
+//  The one place the outcome of a write is reported: not sent or not known to be (a strong
+//  frame, no colour: red is kept for a late page), accepted but not on the board yet, and,
+//  on the board only, the question a page raises about an unassigned plan (both amber, for
+//  waiting). Also says when the board itself is old. Inline rather than alerts, because
 //  an alert raised by the board cannot appear over a full-screen cover and only one can show
 //  at a time.
 //
@@ -21,64 +22,71 @@ struct ActionBanners: View {
 
     private let visibleLimit = 3
 
-    private var isEmpty: Bool {
-        pagingVM.failures.isEmpty && pagingVM.notYetOnBoard.isEmpty
-            && !(showsPlanPrompts && !pagingVM.planPrompts.isEmpty)
-    }
-
     var body: some View {
         // Ticks because a board grows old without anything being published.
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            if let date = pagingVM.outdatedBoardDate {
-                BannerStrip(
-                    color: .pendingOrange, icon: "wifi.exclamationmark",
-                    title: "Board last updated \(pagingVM.clock.time(at: date).stringValue)",
-                    detail: (pagingVM.clock.timeOnThisIPad(at: date).map { "\($0.stringValue) on this iPad. " } ?? "")
-                        + "Others may have changed it since."
-                ) { EmptyView() }
+            // Which banners there are, top to bottom: when that changes, a button of one may
+            // be where a button of another was.
+            let shown = pagingVM.bannersShown(
+                planPrompts: showsPlanPrompts, ownActions: ownActions, limit: visibleLimit
+            )
+            if !shown.isEmpty {
+                VStack(spacing: Spacing.sm) {
+                    if let date = pagingVM.outdatedBoardDate {
+                        BannerStrip(
+                            color: .pendingOrange, icon: "wifi.exclamationmark",
+                            title: Self.age(of: date, at: pagingVM.now()),
+                            detail: "Last update \(pagingVM.clock.time(at: date).stringValue)"
+                                + (pagingVM.clock.timeOnThisIPad(at: date).map { ", \($0.stringValue) on this iPad" } ?? "")
+                                + ". Others may have changed it since. Trying again.",
+                            shown: shown
+                        ) { EmptyView() }
+                    }
+                    ForEach(pagingVM.failures.prefix(visibleLimit)) { failure in
+                        failureBanner(failure, among: shown)
+                    }
+                    if pagingVM.failures.count > visibleLimit {
+                        Text(Self.more(pagingVM.failures.count - visibleLimit))
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    if !pagingVM.notYetOnBoard.isEmpty {
+                        BannerStrip(
+                            color: .pendingOrange, icon: "arrow.triangle.2.circlepath",
+                            title: "Sent, but not on the board yet",
+                            detail: pagingVM.notYetOnBoard.map(\.summary).joined(separator: "; "),
+                            shown: shown
+                        ) { EmptyView() }
+                    }
+                    if showsPlanPrompts {
+                        ForEach(pagingVM.planPrompts) { planBanner($0, among: shown) }
+                    }
+                }
                 .padding(.horizontal, Spacing.lg)
-                .padding(.top, Spacing.sm)
+                .padding(.vertical, Spacing.sm)
             }
-        }
-        if !isEmpty {
-            VStack(spacing: Spacing.sm) {
-                ForEach(pagingVM.failures.prefix(visibleLimit)) { failure in
-                    failureBanner(failure)
-                }
-                if pagingVM.failures.count > visibleLimit {
-                    Text("\(pagingVM.failures.count - visibleLimit) more failed")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.red)
-                }
-                if !pagingVM.notYetOnBoard.isEmpty {
-                    BannerStrip(
-                        color: .pendingOrange, icon: "arrow.triangle.2.circlepath",
-                        title: "Sent, but not on the board yet",
-                        detail: pagingVM.notYetOnBoard.map(\.summary).joined(separator: "; ")
-                    ) { EmptyView() }
-                }
-                if showsPlanPrompts {
-                    ForEach(pagingVM.planPrompts) { planBanner($0) }
-                }
-            }
-            .padding(.horizontal, Spacing.lg)
-            .padding(.vertical, Spacing.sm)
         }
     }
 
-    private func failureBanner(_ failure: ActionFailure) -> some View {
+    /// "2 more failures not shown": what the banners above are, so that nobody takes the
+    /// three on screen for all of them.
+    static func more(_ count: Int) -> String {
+        count == 1 ? "1 more failure not shown" : "\(count) more failures not shown"
+    }
+
+    private func failureBanner(_ failure: ActionFailure, among shown: [String]) -> some View {
         let retrying = pagingVM.isRunning(failure.action)
         let advice = pagingVM.advice(for: failure)
         let isOwn = ownActions.contains { $0.id == failure.id }
         return BannerStrip(
-            color: .red, icon: "exclamationmark.triangle.fill",
+            color: nil, icon: failure.outcomeUnknown ? "questionmark.circle.fill" : "exclamationmark.triangle.fill",
             title: failure.title,
-            detail: "\(clockText(failure.date)) — \(failure.explanation(advice))"
+            detail: "\(clockText(failure.date)) — \(failure.explanation(advice))",
+            shown: shown
         ) {
             if retrying {
                 ProgressView()
             } else if advice == .retry && !isOwn {
-                Button("Retry") {
+                Button(failure.action.sendsSomething ? "Send again" : "Try again") {
                     Task { await pagingVM.retry(failure) }
                 }
                 .buttonStyle(.bordered)
@@ -96,33 +104,36 @@ struct ActionBanners: View {
         }
     }
 
-    /// "10:05 AM", and in another zone "10:05 AM (11:05 AM on this iPad)".
+    /// "10:05", and in another zone "10:05 (11:05 on this iPad)".
     private func clockText(_ date: Date) -> String {
-        func text(in zone: TimeZone) -> String {
-            var style = Date.FormatStyle(date: .omitted, time: .shortened)
-            style.timeZone = zone
-            return date.formatted(style)
-        }
-        let time = text(in: pagingVM.clock.timeZone)
-        guard pagingVM.clock.timeOnThisIPad(at: date) != nil else { return time }
-        return "\(time) (\(text(in: NSTimeZone.default)) on this iPad)"
+        let time = pagingVM.clock.time(at: date).stringValue
+        guard let own = pagingVM.clock.timeOnThisIPad(at: date) else { return time }
+        return "\(time) (\(own.stringValue) on this iPad)"
     }
 
-    private func planBanner(_ prompt: PlanPrompt) -> some View {
-        BannerStrip(
+    /// "This board is 5 min old."
+    static func age(of date: Date, at now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(date)) / 60
+        return minutes < 1 ? "This board is not up to date" : "This board is \(minutes) min old"
+    }
+
+    private func planBanner(_ prompt: PlanPrompt, among shown: [String]) -> some View {
+        let plan = "\(prompt.plan.position) at \(displayTime(prompt.plan.time))"
+        return BannerStrip(
             color: .pendingOrange, icon: "calendar.badge.clock",
-            title: "Plan exists for \(prompt.plan.position)",
-            detail: "\(prompt.target.label) was just paged for \(prompt.plan.position), and an unassigned plan for "
-                + "\(prompt.plan.position) @ \(displayTime(prompt.plan.time)) exists. What should happen to the plan?"
+            title: "Is this the plan for \(plan)?",
+            detail: "\(prompt.target.label) was just paged for \(prompt.plan.position), and nobody is assigned "
+                + "to the plan for \(plan).",
+            buttonsBelow: true, shown: shown
         ) {
             // assign_team has no adopt path — linking is single-controller only.
             if case .controller(let controller) = prompt.target {
-                Button("Link the page to it") {
+                Button("Yes, link them") {
                     resolve(prompt, with: .adoptPlan(prompt.plan, by: controller, page: prompt.page))
                 }
             }
-            Button("Delete the plan", role: .destructive) { resolve(prompt, with: .cancelPlan(prompt.plan)) }
-            Button("Keep both") { resolve(prompt, with: nil) }
+            Button("No, delete the plan") { resolve(prompt, with: .cancelPlan(prompt.plan)) }
+            Button("No, the plan still needs someone") { resolve(prompt, with: nil) }
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
@@ -134,62 +145,60 @@ struct ActionBanners: View {
 }
 
 private struct BannerStrip<Buttons: View>: View {
-    let color: Color
+    /// Nil for something that was not sent or done: strong, but without a colour of its own.
+    let color: Color?
     let icon: String
     let title: String
     let detail: String
+    var buttonsBelow = false
+    /// All the banners on screen, top to bottom.
+    let shown: [String]
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
-        HStack(spacing: Spacing.md) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundColor(color)
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            HStack(spacing: Spacing.md) {
+                Image(systemName: icon)
+                    .font(.title2)
+                    .foregroundColor(color ?? .primary)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(title).font(.headline)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(title).font(.headline)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.quiet)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !buttonsBelow { guarded(HStack(spacing: Spacing.md) { buttons }) }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            buttons
+            if buttonsBelow {
+                // Answers with whole sentences on them: side by side if they fit.
+                guarded(ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Spacing.lg) { buttons }
+                    VStack(alignment: .leading, spacing: Spacing.md) { buttons }
+                })
+            }
         }
         .padding(.horizontal, Spacing.md)
         .padding(.vertical, Spacing.sm)
-        .background(color.opacity(Color.roleTint), in: RoundedRectangle(cornerRadius: Radius.card))
-    }
-}
-
-extension ActionFailure {
-    /// The reason, then what the person should do about it now.
-    func explanation(_ advice: FailureAdvice) -> String {
-        switch advice {
-        case .retry where outcomeUnknown:
-            return reason + (boardFetchedSince
-                ? " The board still shows \(action.subject) as before."
-                : " The board has not refreshed since.")
-        case .retry:
-            return reason
-        case .timePassed(let time):
-            return "\(reason) \(time) has passed: check \(action.subject) before doing anything more."
-        case .boardChanged:
-            if let change { return "\(reason) \(change). Check before doing anything more." }
-            return "\(reason) The board has changed since: check \(action.subject) before doing anything more."
-        case .mayBeUndone:
-            if case .page = action {
-                return "\(reason) If the first try went through, it may have been cancelled since. "
-                    + "Ask \(action.subject). If it's still needed, page again."
+        .background(
+            (color ?? .primary).opacity(color == nil ? 0.08 : Color.roleTint),
+            in: RoundedRectangle(cornerRadius: Radius.card)
+        )
+        .overlay {
+            if color == nil {
+                RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.primary, lineWidth: 2)
             }
-            return "\(reason) If the first try went through, it may have been undone since. "
-                + "Check \(action.subject). If it's still needed, do it again."
-        case .useMessages:
-            return reason + (outcomeUnknown
-                ? " Check with \(action.subject) before sending it again from Messages."
-                : " Send it again from Messages.")
         }
+    }
+
+    /// The buttons appear where something else was a moment ago, and move there again when
+    /// a banner above is dismissed: a second tap on its X must not dismiss this one unread.
+    private func guarded(_ buttons: some View) -> some View {
+        buttons.ignoresEarlyTaps(restartingOn: shown)
     }
 }
 
@@ -207,11 +216,13 @@ private struct ActionBannersModifier: ViewModifier {
     @EnvironmentObject var pagingVM: PagingViewModel
     let ownActions: [ConsoleAction]
     let onConfirmed: () -> Void
+    @State private var bannersHeight = 0
 
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
-            ActionBanners(ownActions: ownActions)
-            content
+            ActionBanners(ownActions: ownActions).reportingHeight(to: $bannersHeight)
+            // A banner that comes or goes moves everything below it.
+            content.ignoresEarlyTaps(restartingOn: bannersHeight)
         }
         .onReceive(pagingVM.confirmations) { action in
             if ownActions.contains(where: { $0.id == action.id }) { onConfirmed() }

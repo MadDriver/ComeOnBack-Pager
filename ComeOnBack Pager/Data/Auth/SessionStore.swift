@@ -108,7 +108,7 @@ final class SessionStore: ObservableObject {
         guard await auth.clear(refused: token) else { return }
         session = .loggedOut
         appLock = .none
-        loginError = "The server signed this workstation out. If you just sent a page or made a change, it may not have gone through."
+        loginError = "The server signed this iPad out. If you just sent a page or made a change, it may not have gone through."
     }
 }
 

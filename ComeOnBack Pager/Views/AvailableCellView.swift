@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AvailableCellView: View {
+    @Environment(\.boardScale) private var scale
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var controller: Controller
@@ -8,49 +9,42 @@ struct AvailableCellView: View {
     var plan: PlannedPosition? = nil
 
     private var moveAction: ConsoleAction { .moveOnPosition(.controller(controller), position: nil) }
-    private var ackAction: ConsoleAction { .acknowledge(controller) }
-
-    /// Green when acknowledged, orange (pending) otherwise, gray with no be-back.
-    private var phoneColor: Color {
-        if let beBack = controller.beBack {
-            return beBack.acknowledged ? .ackGreen : .pendingOrange
-        }
-        return .gray
-    }
 
     var body: some View {
         HStack(spacing: BoardColumns.spacing) {
             moveButton
-                .frame(width: BoardColumns.action)
+                .frame(width: BoardColumns.action * scale)
 
-            ControllerLabel(initials: controller.initials, name: controller.name)
+            ControllerLabel(initials: controller.initials, name: controller.name, hasApp: controller.registered)
                 .controllerColumn()
 
             ZStack {
                 if let beBack = controller.beBack {
-                    RecallTimeLabel(time: beBack.stringValue, at: pagingVM.moment(of: beBack))
+                    RecallTimeLabel(time: beBack.stringValue, at: pagingVM.moment(of: beBack),
+                                    acknowledgedAlone: beBack.acknowledgement == .timeOnly)
                 }
             }
-            .frame(width: BoardColumns.time)
+            .frame(width: BoardColumns.time * scale)
 
             ZStack {
-                if let forPosition = controller.beBack?.forPosition { Text(forPosition) }
+                if let beBack = controller.beBack {
+                    PagePositionLabel(position: beBack.forPosition, isNew: beBack.acknowledgement == .timeOnly)
+                }
             }
-            .font(.body.weight(.semibold))
-            .frame(width: BoardColumns.position)
+            .frame(width: BoardColumns.position * scale)
 
             ZStack {
                 if let plan { PlanBadge(position: plan.position) }
             }
-            .frame(width: BoardColumns.plan, alignment: .leading)
+            .frame(width: BoardColumns.plan * scale, alignment: .leading)
 
             ZStack { statusColumn }
-                .frame(width: BoardColumns.status)
+                .frame(width: BoardColumns.status * scale)
 
             Spacer(minLength: 0)
         }
         .shrinksToFit()
-        .frame(minHeight: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight * scale)
     }
 
     @ViewBuilder
@@ -62,41 +56,24 @@ struct AvailableCellView: View {
             if moving {
                 ProgressView().tint(.accentColor)
             } else {
-                Image(systemName: "arrowshape.left")
+                Image(systemName: "arrowshape.left").markSize()
             }
         }
         .buttonStyle(.plain)
         .disabled(moving)
+        .accessibilityLabel("Move \(controller.initials) on position")
     }
 
-    /// Ack indicator for registered controllers; a tappable phone (ack-by-phone) for
-    /// unregistered ones.
+    /// The page's mark. For someone without the app the console acknowledges, once they
+    /// were reached by phone: until then the mark is a button with a phone in it.
     @ViewBuilder
     private var statusColumn: some View {
-        if let beBack = controller.beBack, controller.registered {
-            AckIcon(acknowledged: beBack.acknowledged == true)
-        } else if !controller.registered {
-            let acknowledging = pagingVM.isRunning(ackAction)
-            // A real Button, like `moveButton`: an `.onTapGesture` here lost the tap to
-            // the row's NavigationLink, so ack-by-phone never fired.
-            Button {
-                // On behalf of a controller who was reached by phone.
-                Task { await pagingVM.perform(ackAction) }
-            } label: {
-                Group {
-                    if acknowledging {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "phone.fill")
-                            .foregroundColor(phoneColor).fontWeight(.semibold)
-                    }
-                }
-                .frame(width: BoardColumns.status, height: BoardColumns.rowHeight)
-                .contentShape(Rectangle())
+        if let beBack = controller.beBack {
+            if controller.registered || beBack.acknowledgement == .all {
+                AckMark(acknowledgement: beBack.acknowledgement)
+            } else {
+                ReachedByPhoneButton(controller: controller)
             }
-            .buttonStyle(.plain)
-            // Nothing to acknowledge until they've been paged (gray phone).
-            .disabled(controller.beBack == nil || acknowledging)
         }
     }
 }

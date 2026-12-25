@@ -143,9 +143,12 @@ extension Controller {
             && Self.unacknowledged(beBack) == Self.unacknowledged(other.beBack) && position == other.position
     }
 
+    /// Without `dueAt` as well: it says nothing that the time doesn't, and a server that
+    /// begins to send it has not changed the page.
     private static func unacknowledged(_ page: BeBack?) -> BeBack? {
         var page = page
         page?.acknowledged = false
+        page?.dueAt = nil
         return page
     }
 

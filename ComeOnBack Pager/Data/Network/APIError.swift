@@ -82,7 +82,7 @@ extension APIError {
         case .decoding:
             return "The server's reply could not be read, so it may or may not have gone through."
         case .unauthorized, .forbidden:
-            return "This workstation is no longer enrolled."
+            return "This iPad is no longer enrolled."
         case .upgradeRequired:
             return "This app needs an update."
         }

@@ -277,6 +277,34 @@ final class PagingViewModel: ObservableObject {
         return items
     }
 
+    // MARK: - What lies under a finger
+
+    /// The rows of both lists, top to bottom, and for a team whom its phone button is for.
+    /// While this stays the same a tap aimed at a row or its button still lands where it was
+    /// aimed, whatever else a refresh brought.
+    var boardOrder: [String] {
+        onPositionItems.map(\.id) + ["available"] + availableItems.map { row in
+            // Once the first of two without the app is reached, the button is the other's.
+            guard case .team(let unit, _) = row, let toCall = unit.stillToCall.first else { return row.id }
+            return "\(row.id) call \(toCall.initials)"
+        }
+    }
+
+    /// The banners `ActionBanners` shows, top to bottom, and which of them offer "Send
+    /// again". `ownActions` are the showing screen's own: those offer none.
+    func bannersShown(planPrompts showsPlanPrompts: Bool, ownActions: [ConsoleAction] = [], limit: Int = 3) -> [String] {
+        var shown: [String] = outdatedBoardDate == nil ? [] : ["old board"]
+        for failure in failures.prefix(limit) {
+            let isOwn = ownActions.contains { $0.id == failure.id }
+            let button = isRunning(failure.action) ? "sending" : advice(for: failure) == .retry && !isOwn ? "again" : "none"
+            shown.append("failure \(failure.id) \(button)")
+        }
+        if failures.count > limit { shown.append("more failures") }
+        if !notYetOnBoard.isEmpty { shown.append("not on the board yet") }
+        if showsPlanPrompts { shown += planPrompts.map { "plan \($0.id)" } }
+        return shown
+    }
+
     /// An unassigned plan whose position matches a just-created direct page — the
     /// reconciliation prompt (design spec §9.2). At most one plan per position, so the
     /// match is unambiguous.
@@ -360,7 +388,7 @@ final class PagingViewModel: ObservableObject {
             return true
         } catch {
             boardIsBehind()
-            logger.error("\(action.failureTitle): \(error)")
+            logger.error("\(action.summary): \(error)")
             let apiError = error as? APIError
             let outcomeUnknown = apiError?.outcomeUnknown ?? true
             record(ActionFailure(
@@ -407,8 +435,14 @@ final class PagingViewModel: ObservableObject {
             failures.removeAll { $0.id == action.id }
             return .alreadyDone
         case .changed:
+            // An earlier try whose reply was lost may have gone out before this changed.
+            let inDoubt = earlier?.outcomeUnknown == true
             record(ActionFailure(
-                action: action, reason: "Nothing was sent.", outcomeUnknown: false,
+                action: action,
+                reason: inDoubt
+                    ? "Nothing was sent now. The first try may have gone through before this changed."
+                    : "Nothing was sent.",
+                outcomeUnknown: inDoubt,
                 date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true,
                 change: facility.flatMap { action.change(on: $0) }
             ))

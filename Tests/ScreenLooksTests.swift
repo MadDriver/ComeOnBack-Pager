@@ -1,0 +1,208 @@
+//
+//  ScreenLooksTests.swift
+//  ComeOnBackPagerTests
+//
+//  What can be measured about the look without a person: the colours' contrast, and words
+//  that only a screen puts together.
+//
+
+import SwiftUI
+import XCTest
+@testable import ComeOnBack_Pager
+
+@MainActor
+final class ScreenLooksTests: XCTestCase {
+    private var server: StubServer!
+    private var stage: PictureStage!
+    private let now = localTime(10, 5)
+
+    override func setUp() async throws {
+        server = StubServer()
+        stage = PictureStage(for: self)
+    }
+
+    override func tearDown() async throws {
+        stage.close()
+        UserDefaults.standard.removeObject(forKey: "user_theme")
+    }
+
+    private func loaded() async -> PagingViewModel {
+        server.board = Invented.main(at: now)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        await viewModel.refresh()
+        return viewModel
+    }
+
+    private func session(_ store: TokenStoring = EmptyTokenStore()) -> SessionStore {
+        SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: store))
+    }
+
+    // MARK: - Words only a screen puts together
+
+    func testMoreFailuresThanFitAreCalledFailures() {
+        XCTAssertEqual(ActionBanners.more(1), "1 more failure not shown")
+        XCTAssertEqual(ActionBanners.more(2), "2 more failures not shown")
+    }
+
+    /// The trainee has no app: the form says who instructs whom, as the board does, and whom to call.
+    func testATeamsFormSaysWhoInstructsAndWhomToCall() async throws {
+        let viewModel = await loaded()
+        let team = try XCTUnwrap(viewModel.teamUnits.first { $0.ojti.initials == "WM" })
+        try stage.show(NavigationStack { PagingView(target: .team(team)) }.environmentObject(viewModel))
+        let text = try await stage.buttons().text
+        XCTAssertTrue(text.contains("Page WM instructs HD at 10:20 for LC1"), text)
+        XCTAssertTrue(text.contains("No app, call HD."), text)
+        XCTAssertFalse(text.contains("WM + HD"), text)
+    }
+
+    func testAssigningAPlanSaysWhomToCall() async throws {
+        let viewModel = await loaded()
+        let hole = try XCTUnwrap(viewModel.plannedPositions.first { $0.controllerInitials == nil })
+        try stage.show(NavigationStack { AssignPlanView(plan: hole, picked: "YZ") }.environmentObject(viewModel))
+        let text = try await stage.buttons().text
+        XCTAssertTrue(text.contains("Assign and page YZ"), text)
+        XCTAssertTrue(text.contains("No app, call YZ."), text)
+        XCTAssertTrue(text.contains("WM instructs HD"), text)
+        XCTAssertTrue(text.contains("No app: HD"), text)
+
+        try stage.show(NavigationStack { AssignPlanView(plan: hole, picked: "CD") }.environmentObject(viewModel))
+        let withApp = try await stage.buttons().text
+        XCTAssertTrue(withApp.contains("Assign and page CD"), withApp)
+        XCTAssertFalse(withApp.contains("No app, call"), withApp) // the team's chip still names HD
+    }
+
+    // MARK: - The 13 inch iPad
+
+    /// Larger while everyone fits; with 13 rows on position and 12 available, the usual
+    /// size, and the last of both lists in view.
+    func testTheBoardIsLargerOnlyWhileEveryoneFits() async throws {
+        func board(_ people: StubResponse) async throws -> PictureButtons {
+            server.board = people
+            let home = HomeScreen(api: server.makeClient(), now: { [now] in now }).environmentObject(session())
+            try stage.show(home, on: .largest)
+            var buttons = try await stage.buttons()
+            for _ in 0..<20 where !buttons.text.contains("AVAILABLE") { buttons = try await stage.buttons() }
+            return buttons
+        }
+        func title(_ buttons: PictureButtons) throws -> CGFloat {
+            try XCTUnwrap(buttons.height(where: { $0.hasPrefix("AVAILABLE") }), buttons.text)
+        }
+        let few = try await board(Invented.main(at: now))
+        let many = try await board(Invented.large(at: now))
+        XCTAssertGreaterThan(try title(few), try title(many) * 1.15, "8 positions and 15 people are not shown larger")
+        for last in ["Blythe Darrow", "Yara Colfax"] {
+            XCTAssertTrue(many.text.contains(last), "\(last) is out of view: \(many.text)")
+        }
+    }
+
+    // MARK: - Signing the iPad out
+
+    /// It leaves nobody able to page from this iPad, so it asks first and does nothing until answered.
+    func testSigningThisIPadOutAsksFirst() async throws {
+        server.board = Invented.main(at: now)
+        let tokens = CountingTokenStore()
+        let home = HomeScreen(api: server.makeClient(), now: { [now] in now }, askingToSignOut: true)
+            .environmentObject(session(tokens))
+        try stage.show(home)
+        for _ in 0..<100 where stage.presented == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        let question = try XCTUnwrap(stage.presented, "Nothing asks before signing the iPad out")
+
+        if let alert = question as? UIAlertController {
+            XCTAssertEqual(alert.title, "Sign this iPad out?")
+            XCTAssertEqual(alert.actions.first { $0.style == .destructive }?.title, "Sign this iPad out")
+            XCTAssertEqual(alert.actions.first { $0.style == .cancel }?.title, "Cancel")
+        } else {
+            let text = try await stage.buttons().text
+            for words in ["Sign this iPad out?", "Cancel"] { XCTAssertTrue(text.contains(words), "no \(words) in: \(text)") }
+        }
+        XCTAssertEqual(tokens.cleared, 0, "Signed out before anybody answered")
+    }
+
+    // MARK: - Colours
+
+    /// Page, Sign in and Enroll, measured in the picture: the words against the button's fill.
+    func testTheMainButtonsCanBeReadInBothThemes() async throws {
+        let viewModel = await loaded()
+        let paged = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+        for (scheme, name) in [(ColorScheme.dark, "dark"), (.light, "light")] {
+            UserDefaults.standard.set(scheme == .dark ? "Dark" : "Light", forKey: "user_theme")
+            let screens: [(String, AnyView, (String) -> Bool)] = [
+                ("Page", AnyView(NavigationStack { PagingView(target: .controller(paged)) }.environmentObject(viewModel)),
+                 { $0 == "Page" }),
+                ("Enroll", AnyView(EnrollmentScreen().environmentObject(session())), { $0 == "Enroll this iPad" }),
+                ("Sign in", AnyView(HomeScreen(api: server.makeClient(), now: { [now] in now }).environmentObject(session())),
+                 { $0.hasSuffix("Sign in") }), // its picture reads as a letter before the words
+            ]
+            for (button, screen, matches) in screens {
+                try stage.show(screen, scheme: scheme)
+                var buttons = try await stage.buttons()
+                // The board has to arrive first.
+                for _ in 0..<20 where buttons.frame(where: matches) == nil { buttons = try await stage.buttons() }
+                let words = buttons.text
+                let contrast = try XCTUnwrap(buttons.contrast(where: matches), "\(button), \(name): not in: \(words)")
+                XCTAssertGreaterThanOrEqual(contrast, 4.5, "\(button) in \(name)")
+            }
+        }
+    }
+    func testAnOldBoardSaysHowOldItIs() {
+        let fetched = localTime(10, 5)
+        XCTAssertEqual(ActionBanners.age(of: fetched, at: fetched.addingTimeInterval(20)), "This board is not up to date")
+        XCTAssertEqual(ActionBanners.age(of: fetched, at: fetched.addingTimeInterval(60)), "This board is 1 min old")
+        XCTAssertEqual(ActionBanners.age(of: fetched, at: fetched.addingTimeInterval(5 * 60 + 59)), "This board is 5 min old")
+    }
+
+    // MARK: - Colours
+
+    /// Text at 4.5 to 1 or better on the board and on a row, in both themes.
+    func testTheRoleColoursCanBeRead() throws {
+        let accent = try XCTUnwrap(UIColor(named: "AccentColor"))
+        let onAccent = try XCTUnwrap(UIColor(named: "AccentContent"))
+        for style in [UIUserInterfaceStyle.dark, .light] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            func rgb(_ color: UIColor) -> [CGFloat] {
+                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+                color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                return [red, green, blue]
+            }
+            func mix(_ top: [CGFloat], over bottom: [CGFloat], _ opacity: CGFloat) -> [CGFloat] {
+                zip(top, bottom).map { $0 * opacity + $1 * (1 - opacity) }
+            }
+            let background: [CGFloat] = style == .dark ? [0, 0, 0] : [1, 1, 1]
+            let primary: [CGFloat] = style == .dark ? [1, 1, 1] : [0, 0, 0]
+            let row = mix(primary, over: background, 0.08)
+            let pending = rgb(UIColor(Color.pendingOrange))
+            let banner = mix(pending, over: background, Color.roleTint)
+            let name = style == .dark ? "dark" : "light"
+
+            let text: [(String, [CGFloat])] = [
+                ("waiting", pending), ("acknowledged", rgb(UIColor(Color.ackGreen))),
+                ("quiet", rgb(UIColor(Color.quiet))), ("danger", rgb(UIColor(Color.danger))), ("accent", rgb(accent)),
+            ]
+            for (role, color) in text {
+                XCTAssertGreaterThanOrEqual(contrast(color, background), 4.5, "\(role) on the \(name) board")
+                XCTAssertGreaterThanOrEqual(contrast(color, row), 4.5, "\(role) on a \(name) row")
+            }
+            XCTAssertGreaterThanOrEqual(contrast(rgb(UIColor(Color.quiet)), banner), 4.5, "quiet on a \(name) banner")
+            XCTAssertGreaterThanOrEqual(contrast(primary, banner), 4.5, "text on a \(name) banner")
+            XCTAssertGreaterThanOrEqual(contrast(pending, banner), 3, "the mark on a \(name) banner")
+            XCTAssertGreaterThanOrEqual(contrast(rgb(UIColor(Color.onPending)), pending), 4.5, "\"New\" in \(name)")
+            XCTAssertGreaterThanOrEqual(contrast(rgb(onAccent), rgb(accent)), 4.5, "a chosen chip in \(name)")
+        }
+    }
+
+    private func contrast(_ first: [CGFloat], _ second: [CGFloat]) -> CGFloat {
+        func luminance(_ color: [CGFloat]) -> CGFloat {
+            let linear = color.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        let (lighter, darker) = (max(luminance(first), luminance(second)), min(luminance(first), luminance(second)))
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+}
+
+final class CountingTokenStore: TokenStoring, @unchecked Sendable {
+    private(set) var cleared = 0
+    func load() throws -> StoredTokens? { nil }
+    func save(_ tokens: StoredTokens) throws {}
+    func clear() throws { cleared += 1 }
+}

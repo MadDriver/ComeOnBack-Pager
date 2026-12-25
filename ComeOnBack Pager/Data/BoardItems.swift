@@ -28,6 +28,53 @@ struct TeamUnit: Identifiable, Hashable {
     var beBack: BeBack? { ojti.beBack }
     /// The team's board status (both members move in lockstep; read the OJTI's).
     var status: ControllerStatus { ojti.status }
+
+    /// "WM instructs HD", as the board and the forms name a team.
+    var phrase: String { "\(ojti.initials) instructs \(trainee.initials)" }
+
+    /// Whoever of the two has no app: a page reaches them only when the console calls.
+    var withoutApp: [Controller] { [ojti, trainee].filter { !$0.registered } }
+
+    /// Paged, without the app, and not marked as reached yet.
+    var stillToCall: [Controller] {
+        withoutApp.filter { $0.beBack != nil && $0.beBack?.acknowledgement != .all }
+    }
+
+    /// Each of the two acknowledges for themselves, so the team has acknowledged what both have.
+    var acknowledgement: Acknowledgement {
+        min(ojti.beBack?.acknowledgement ?? .nothing, trainee.beBack?.acknowledgement ?? .nothing)
+    }
+
+    /// Who has acknowledged all of the page: "WM", when the other has not. Nil when both
+    /// have or neither has.
+    var onlyAcknowledgedBy: String? {
+        let done = [ojti, trainee].filter { $0.beBack?.acknowledgement == .all }
+        return done.count == 1 ? done[0].initials : nil
+    }
+}
+
+/// Who a page, a move or a plan is for.
+enum PageTarget: Hashable {
+    case controller(Controller)
+    case team(TeamUnit)
+}
+
+extension PageTarget {
+    /// "AB", or "WM instructs HD".
+    var phrase: String {
+        switch self {
+        case .controller(let controller): return controller.initials
+        case .team(let unit): return unit.phrase
+        }
+    }
+
+    /// The initials of whoever has no app.
+    var withoutApp: [String] {
+        switch self {
+        case .controller(let controller): return controller.registered ? [] : [controller.initials]
+        case .team(let unit): return unit.withoutApp.map(\.initials)
+        }
+    }
 }
 
 /// A row on the AVAILABLE (right) side: a lone controller, a team, or an unassigned
