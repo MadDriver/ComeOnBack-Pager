@@ -16,6 +16,7 @@ struct RecordedRequest: Equatable {
     let body: NSDictionary
     let ifNoneMatch: String?
     let timeout: TimeInterval
+    let token: String?
 
     /// "POST controllers/AB/beback"
     var line: String { "\(method) \(path)" }
@@ -39,6 +40,7 @@ final class StubServer: @unchecked Sendable {
     private var gate: DispatchSemaphore?
     private var boardGateValue: DispatchSemaphore?
     private var writeHook: (@Sendable () -> Void)?
+    private var refusedTokens: [String: StubResponse] = [:]
 
     /// The answer to `GET /api/v3/TST`.
     var board: StubResponse {
@@ -69,11 +71,21 @@ final class StubServer: @unchecked Sendable {
         set { lock.withLock { writeHook = newValue } }
     }
 
+    /// The answers to requests with these tokens, given before anything is carried out.
+    var refusals: [String: StubResponse] {
+        get { lock.withLock { refusedTokens } }
+        set { lock.withLock { refusedTokens = newValue } }
+    }
+
     var requests: [RecordedRequest] { lock.withLock { recorded } }
     var writes: [RecordedRequest] { requests.filter { !$0.path.isEmpty } }
     var boardFetches: [RecordedRequest] { requests.filter { $0.path.isEmpty } }
 
     fileprivate func answer(_ request: RecordedRequest) -> StubResponse {
+        if let refusal = request.token.flatMap({ refusals[$0] }) {
+            lock.withLock { recorded.append(request) }
+            return refusal
+        }
         if request.path.isEmpty {
             let (response, gate) = lock.withLock {
                 recorded.append(request)
@@ -132,7 +144,8 @@ final class StubProtocol: URLProtocol {
             path: path,
             body: body ?? [:],
             ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"),
-            timeout: request.timeoutInterval
+            timeout: request.timeoutInterval,
+            token: request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) }
         )
 
         // Off URLSession's loading thread, because a gated answer blocks.
@@ -169,14 +182,16 @@ final class StubProtocol: URLProtocol {
 struct StubTokens: AccessTokenProviding {
     var refresh: TokenRefreshResult = .failed(message: "No refresh in this test.")
 
-    static let token: String = {
+    static let token = make("1")
+
+    static func make(_ id: String) -> String {
         let expiry = Int(Date().timeIntervalSince1970) + 3600
-        let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry)}"#.utf8).base64EncodedString()
+        let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry),"jti":"\#(id)"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         return "e30.\(payload).sig"
-    }()
+    }
 
     func currentAccessToken() async -> String? { Self.token }
     func validAccessToken(previous: String?) async -> TokenRefreshResult { refresh }

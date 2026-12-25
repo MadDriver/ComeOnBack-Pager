@@ -13,10 +13,11 @@
 //    `Authorization: Bearer <token>` from `AuthManager`; when the access token is
 //    within `proactiveRefreshWindow` of `exp` we rotate first (single-flight) so the
 //    request rarely races a 401.
-//  - **401 refresh-retry-once.** A 401 whose envelope is `token_expired` (or an
-//    unrecognized code) triggers a single-flight `AuthManager` refresh and **one**
-//    retry (`allowRetry` guards against a refresh-then-still-401 loop).
-//    `token_invalid`/`token_missing`, or a refresh that reports `.loggedOut`, force
+//  - **401 refresh-retry-once.** A 401 triggers a single-flight `AuthManager` refresh
+//    and **one** retry (`allowRetry` guards against a refresh-then-still-401 loop).
+//    That includes `token_invalid`: a new token may be accepted where the old one
+//    wasn't. A write can be repeated, because the token is checked before anything is
+//    done. `token_missing`, a refresh that reports `.loggedOut`, or a second 401 force
 //    re-enroll. Refresh itself is NOT reimplemented here.
 //  - **Choke point.** Non-401 errors decode the envelope once and map centrally:
 //    410 → `.upgradeRequired` (raises `AppLockState.upgradeRequired`); 403 → console
@@ -247,7 +248,7 @@ final class APIClient: @unchecked Sendable {
     }
 
     /// Attach the Bearer token, proactively refresh near expiry, resolve the facility
-    /// from the token, execute, and on a 401 `token_expired` refresh + retry **once**.
+    /// from the token, execute, and on a 401 refresh + retry **once**.
     /// Returns `(data, response)` for any status the caller must interpret (2xx, 304,
     /// 4xx/5xx); only the 401 handshake is resolved here.
     private func perform(
@@ -297,13 +298,7 @@ final class APIClient: @unchecked Sendable {
         }
 
         if http.statusCode == 401 {
-            let code = APIErrorEnvelope.code(from: data)
-            // A structurally bad/absent token never becomes valid by retrying.
-            if code == "token_invalid" || code == "token_missing" {
-                onForceLogout()
-                throw APIError.unauthorized
-            }
-            guard allowRetry else {
+            guard allowRetry, APIErrorEnvelope.code(from: data) != "token_missing" else {
                 onForceLogout()
                 throw APIError.unauthorized
             }
