@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Runs the jobs of ci.yml on this Mac, and says how long each step took. ci.yml calls the same
+# steps one by one, so a change here is a change for both.
+#   ./check                  all jobs
+#   ./check test             only this one (or release-build)
+#   ./check --step <name>    one step, for ci.yml
+# It uses the active Xcode (xcode-select or DEVELOPER_DIR); ci.yml picks its own versions.
+# It installs nothing, uploads nothing and needs no signing key, so it is safe to run twice.
+# Exit code: 0 passed, 1 failed, 2 something is missing and nothing ran.
+set -euo pipefail
+
+steps() {
+  case $1 in
+    test) echo scripts generate unit-tests test-count ;;
+    release-build) echo generate release-build ;;
+  esac
+}
+
+# DerivedData in this folder, so that it goes away with a temporary checkout.
+build() {
+  xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
+    -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO "$@"
+}
+
+# The newest iOS 18 with the iPad that GitHub's tests run on, or any other iPad: "<model> <runtime>".
+newest_ios18() {
+  xcrun simctl list runtimes -j | jq -r '
+    [.runtimes[] | select(.isAvailable and (.identifier | contains("iOS-18")))]
+    | sort_by(.version | split(".") | map(tonumber)) | last // empty
+    | .identifier as $runtime
+    | [.supportedDeviceTypes[] | select(.productFamily == "iPad") | .identifier]
+    | (map(select(contains("iPad-Pro-11-inch-M4"))) + .)[0] // empty
+    | "\(.) \($runtime)"'
+}
+
+# Sets $simulator. GitHub's machine is ours alone, so take an iPad it has: their names change with
+# its image. Elsewhere somebody may be using the ones there are, so make one and delete it again.
+pick_simulator() {
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    simulator=$(xcrun simctl list devices available -j | jq -r '
+      [.devices | to_entries[] | select(.key | contains("iOS-18")) | .value[]
+       | select(.name | startswith("iPad"))][0].udid // empty')
+    [ -n "$simulator" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
+    return
+  fi
+  local model runtime
+  read -r model runtime <<<"$(newest_ios18)"
+  simulator=$(xcrun simctl create "check $$" "$model" "$runtime")
+  trap 'xcrun simctl delete "$simulator" || true' EXIT
+  trap 'exit 143' HUP INT TERM
+}
+
+step() {
+  case $1 in
+    scripts)
+      for test in .github/scripts/*-test.sh; do "$test"; done
+      ;;
+    generate)
+      xcodegen generate
+      ;;
+    # Not started ahead: that slows the build by more than it saves.
+    # The diagnostics are a system report after a failure: half a minute, and nobody gets it.
+    unit-tests)
+      pick_simulator
+      rm -rf DerivedData/Tests.xcresult # xcodebuild refuses to replace it
+      build -destination "platform=iOS Simulator,id=$simulator" -configuration Debug \
+        -resultBundlePath DerivedData/Tests.xcresult -collect-test-diagnostics never test
+      ;;
+    test-count) # zero tests fail the step
+      xcrun xcresulttool get test-results summary --path DerivedData/Tests.xcresult --compact | jq -er '
+        if .totalTestCount > 0
+        then "\(.totalTestCount) unit tests: \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped"
+        else empty end' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      ;;
+    release-build)
+      build -destination 'generic/platform=iOS' -configuration Release build
+      ;;
+    *) usage ;;
+  esac
+}
+
+tools() {
+  for tool in git jq xcodegen; do
+    command -v $tool >/dev/null || need "$tool"
+  done
+  if ! xcode=$(xcodebuild -version 2>/dev/null); then
+    need "Xcode. Choose one with xcode-select or DEVELOPER_DIR."
+    return
+  fi
+  xcode=$(head -1 <<<"$xcode")
+  case " $1 " in
+    *" test "*) [ -n "$(newest_ios18)" ] || need "An iOS 18 simulator runtime, for the tests." ;;
+  esac
+  case " $1 " in
+    *" release-build "*)
+      xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1 || need "Xcode's iOS SDK, for the release build."
+      ;;
+  esac
+}
+
+versions() { echo "$xcode, XcodeGen $(xcodegen --version | awk '{ print $NF }')"; }
+
+missing=""
+need() { missing+="  $1"$'\n'; }
+
+usage() {
+  echo "usage: ./check [test|release-build]..." >&2
+  exit 2
+}
+
+cd "$(dirname "$0")"
+if [ "${1:-}" = --step ]; then
+  step "${2:-}"
+  exit
+fi
+
+jobs=""
+for arg in "$@"; do
+  case $arg in
+    test | release-build) jobs+=" $arg" ;;
+    *) usage ;;
+  esac
+done
+jobs=${jobs:-test release-build}
+
+tools "$jobs"
+if [ -n "$missing" ]; then
+  printf 'check: nothing ran, because this is missing:\n%s' "$missing" >&2
+  exit 2
+fi
+
+commit=$(git rev-parse --short HEAD)
+[ -z "$(git status --porcelain)" ] || commit+=" with uncommitted changes"
+where="$commit on $(hostname -s), $(versions)"
+echo "check: $where"
+
+# test-count writes its line where it does on GitHub.
+GITHUB_STEP_SUMMARY=$(mktemp)
+export GITHUB_STEP_SUMMARY
+trap 'rm -f "$GITHUB_STEP_SUMMARY"' EXIT
+
+status=0
+results=""
+for job in $jobs; do
+  failed=""
+  for name in $(steps "$job"); do
+    if [ -n "$failed" ]; then
+      results+=$(printf '%-16s %-24s not run' "$job" "$name")$'\n'
+      continue
+    fi
+    printf '\n== %s: %s\n' "$job" "$name"
+    start=$SECONDS
+    result=ok
+    # Its own process, because bash ignores set -e in a function called from an `if`.
+    ./check --step "$name" || { result=FAILED failed=1 status=1; }
+    results+=$(printf '%-16s %-24s %-7s %5d s' "$job" "$name" "$result" $((SECONDS - start)))$'\n'
+  done
+done
+
+printf '\n== Result\n%s' "$results"
+cat "$GITHUB_STEP_SUMMARY"
+[ "$status" = 0 ] && verdict=PASSED || verdict=FAILED
+echo "$verdict after $SECONDS s: $where"
+exit "$status"
