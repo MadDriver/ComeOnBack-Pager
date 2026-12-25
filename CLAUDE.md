@@ -48,7 +48,9 @@ xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
 Unit tests live in `Tests/` (target `ComeOnBackPagerTests`, hosted in the app, no real
 network). CI (`.github/workflows/ci.yml`) runs them on an iPad simulator with Xcode 16 and
 separately compiles Release for the device SDK with Xcode 26, as `release.yml` does. Both
-are unsigned. Previews that use Debug-only helpers must sit inside `#if DEBUG`.
+are unsigned. `main` skips a job if the merged pull request passed it on identical code. A run
+started by hand (`gh workflow run ci.yml --ref <branch>`) does everything. Previews that use
+Debug-only helpers must sit inside `#if DEBUG`.
 
 ## Deploy
 
@@ -85,8 +87,8 @@ scripts/pager-release.sh submit       # fire App Store Review (the single irreve
 scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read-write)
 ```
 
-- **Normal flow is CI**: push tag `v<MARKETING_VERSION>` → `release.yml` → match-signed
-  build → TestFlight (runner Xcode is release-grade; local beta-Xcode binaries are
+- **Normal flow is CI**: once `ci.yml` is green on the commit, push tag `v<MARKETING_VERSION>`
+  → `release.yml` → match-signed build → TestFlight (runner Xcode is release-grade; local beta-Xcode binaries are
   store-ineligible). Promote via `appstore.yml` (`step=prepare`, then `step=submit`
   with `confirm=SUBMIT`) or the local lanes above.
 - Version bumps: `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml`; the
