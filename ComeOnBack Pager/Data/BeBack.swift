@@ -9,9 +9,12 @@ struct BeBack: Identifiable, Hashable {
     /// and rendered as-is. Nil when `atTime` is set.
     var sentinel: String?
     var forPosition: String?
-    var acknowledged: Bool
-    /// Today's date at `atTime` (HH:MM only); nil for a sentinel.
-    var date: Date?
+    /// Each part is acknowledged on its own: a page for another position at the same time
+    /// keeps the time acknowledged.
+    var timeAcknowledged: Bool
+    var positionAcknowledged: Bool
+    /// The moment `atTime` means. Nil for a sentinel, and if the server doesn't say.
+    var dueAt: Date?
     /// Training-team context, stamped on a paged-back team member's be-back
     /// (contract §6). Decoded for R1; the board renders it in R2.
     var training: Bool?
@@ -23,6 +26,7 @@ struct BeBack: Identifiable, Hashable {
     /// crashes on an unfamiliar time.
     init(
         timeString: String,
+        dueAt: Date? = nil,
         forPosition: String? = nil,
         acknowledged: Bool = false,
         training: Bool? = nil,
@@ -30,7 +34,8 @@ struct BeBack: Identifiable, Hashable {
         partnerInitials: String? = nil
     ) {
         self.forPosition = forPosition
-        self.acknowledged = acknowledged
+        self.timeAcknowledged = acknowledged
+        self.positionAcknowledged = acknowledged
         self.training = training
         self.role = role
         self.partnerInitials = partnerInitials
@@ -38,11 +43,11 @@ struct BeBack: Identifiable, Hashable {
         if let basicTime = try? BasicTime(timeString) {
             self.atTime = basicTime
             self.sentinel = nil
-            self.date = Date().from(hours: basicTime.hours, minutes: basicTime.minutes)
+            self.dueAt = dueAt
         } else {
             self.atTime = nil
             self.sentinel = timeString
-            self.date = nil
+            self.dueAt = nil
         }
     }
 
@@ -54,17 +59,37 @@ struct BeBack: Identifiable, Hashable {
 
     /// True only for the ASAP sentinel (kept for `description`).
     var asap: Bool { sentinel == "ASAP" }
+
+    /// Both parts. Setting it sets both.
+    var acknowledged: Bool {
+        get { timeAcknowledged && positionAcknowledged }
+        set { (timeAcknowledged, positionAcknowledged) = (newValue, newValue) }
+    }
+
+    var acknowledgement: Acknowledgement {
+        guard timeAcknowledged else { return .nothing }
+        return positionAcknowledged ? .all : .timeOnly
+    }
 }
 
-// Content equality (the stored `id` is a fresh UUID per decode and `date` is derived
-// from `atTime`; both are excluded so an unchanged be-back compares equal across the
-// 4s refetch and SwiftUI can skip untouched rows).
+/// How much of a page its person has acknowledged.
+enum Acknowledgement: Comparable {
+    case nothing
+    /// The time, but not the position that replaced the one they had seen.
+    case timeOnly
+    case all
+}
+
+// Content equality (the stored `id` is a fresh UUID per decode, so it is excluded: an
+// unchanged be-back compares equal across the 4s refetch and SwiftUI can skip untouched rows).
 extension BeBack {
     static func == (lhs: BeBack, rhs: BeBack) -> Bool {
         lhs.atTime == rhs.atTime
             && lhs.sentinel == rhs.sentinel
+            && lhs.dueAt == rhs.dueAt
             && lhs.forPosition == rhs.forPosition
-            && lhs.acknowledged == rhs.acknowledged
+            && lhs.timeAcknowledged == rhs.timeAcknowledged
+            && lhs.positionAcknowledged == rhs.positionAcknowledged
             && lhs.training == rhs.training
             && lhs.role == rhs.role
             && lhs.partnerInitials == rhs.partnerInitials
@@ -73,8 +98,10 @@ extension BeBack {
     func hash(into hasher: inout Hasher) {
         hasher.combine(atTime)
         hasher.combine(sentinel)
+        hasher.combine(dueAt)
         hasher.combine(forPosition)
-        hasher.combine(acknowledged)
+        hasher.combine(timeAcknowledged)
+        hasher.combine(positionAcknowledged)
         hasher.combine(training)
         hasher.combine(role)
         hasher.combine(partnerInitials)
@@ -90,8 +117,11 @@ extension BeBack: CustomStringConvertible {
 
 extension BeBack: Decodable {
     enum CodingKeys: String, CodingKey {
+        case dueAt
         case forPosition
         case acknowledged
+        case timeAcknowledged
+        case positionAcknowledged
         case training
         case role
         case partnerInitials
@@ -111,11 +141,28 @@ extension BeBack: Decodable {
         let partner = try? v.decode(String.self, forKey: .partnerInitials)
         self.init(
             timeString: timeString,
+            dueAt: ISO8601Time.date(from: try? v.decode(String.self, forKey: .dueAt)),
             forPosition: position,
             acknowledged: ack,
             training: training,
             role: role,
             partnerInitials: partner
         )
+        // An older server sends neither part: then both follow `acknowledged`.
+        if let time = try? v.decode(Bool.self, forKey: .timeAcknowledged),
+           let position = try? v.decode(Bool.self, forKey: .positionAcknowledged) {
+            timeAcknowledged = time
+            positionAcknowledged = time && position
+        }
+    }
+}
+
+extension Acknowledgement {
+    var spoken: String {
+        switch self {
+        case .nothing: return "Not acknowledged"
+        case .timeOnly: return "Time acknowledged, position new and not acknowledged"
+        case .all: return "Acknowledged"
+        }
     }
 }

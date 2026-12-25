@@ -12,19 +12,26 @@ import Foundation
 extension StubServer {
     func makeClient(
         auth: AccessTokenProviding = StubTokens(),
-        onForceLogout: @escaping @Sendable () -> Void = {}
+        onForceLogout: @escaping @Sendable () -> Void = {},
+        now: @escaping @Sendable () -> Date = { Date() }
     ) -> APIClient {
+        let host = UUID().uuidString.lowercased() + ".test"
+        return APIClient(
+            baseURL: URL(string: "https://\(host)")!,
+            session: makeSession(host: host),
+            auth: auth,
+            onForceLogout: { _ in onForceLogout() },
+            now: now
+        )
+    }
+
+    /// A session in which this server answers for `host`.
+    func makeSession(host: String) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         // The protocol class is instantiated by URLSession, so the server is found by host.
-        let host = UUID().uuidString.lowercased() + ".test"
         StubProtocol.register(self, host: host)
-        return APIClient(
-            baseURL: URL(string: "https://\(host)")!,
-            session: URLSession(configuration: configuration),
-            auth: auth,
-            onForceLogout: onForceLogout
-        )
+        return URLSession(configuration: configuration)
     }
 }
 
@@ -44,14 +51,17 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         let server = Self.lock.withLock { Self.servers[url.host!]! }
         let prefix = "/api/v3/TST"
-        let path = String(url.path.dropFirst(prefix.count).drop { $0 == "/" })
+        let path = url.path.hasPrefix(prefix)
+            ? String(url.path.dropFirst(prefix.count).drop { $0 == "/" })
+            : url.path
         let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(of: request))) as? NSDictionary
         let recorded = RecordedRequest(
             method: request.httpMethod ?? "",
             path: path,
             body: body ?? [:],
             ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"),
-            timeout: request.timeoutInterval
+            timeout: request.timeoutInterval,
+            token: request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) }
         )
 
         // Off URLSession's loading thread, because a gated answer blocks.
@@ -86,6 +96,9 @@ final class StubProtocol: URLProtocol {
 
 struct StubTokens: AccessTokenProviding {
     static let token = stubAccessToken
+    static func make(_ id: String, account: String = "1", expiresIn: Int = 3600) -> String {
+        makeStubToken(id, account: account, expiresIn: expiresIn)
+    }
 
     var refresh: TokenRefreshResult = .failed(message: "No refresh in this test.")
 

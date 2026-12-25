@@ -15,6 +15,8 @@ struct PlanView: View {
 
     @State private var position: String?
     @State private var timeString: String?
+    /// The moment that time means.
+    @State private var timeAt: Date?
     @State private var clockMinutes: Int?
     @State private var selectedPreset: String?
     @State private var timePicker: TimeASAPPicker = .normal
@@ -40,11 +42,11 @@ struct PlanView: View {
     }
 
     private var planAction: ConsoleAction {
-        .createPlan(position: position ?? "", time: timeString ?? "", existing: existingPlan,
+        .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt, existing: existingPlan,
                     overwrite: false, attempt: attempt)
     }
     private var overwriteAction: ConsoleAction {
-        .createPlan(position: position ?? "", time: timeString ?? "",
+        .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt,
                     existing: (askedOn ?? pagingVM.facility)?.plan(forPosition: position ?? ""),
                     overwrite: true, attempt: attempt)
     }
@@ -56,6 +58,12 @@ struct PlanView: View {
 
     private var isSubmittable: Bool { !working && position != nil && timeString != nil }
 
+    /// "Plan LC2 at 10:30", as the page form names what its button will do.
+    private var planTitle: String {
+        guard let position, let timeString else { return "Pick a position and a time" }
+        return "Plan \(position) " + ((try? BasicTime(timeString)) != nil ? "at \(timeString)" : timeString)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -66,7 +74,7 @@ struct PlanView: View {
                 }
             }
             .actionBanners(ownActions: [planAction]) { dismiss() }
-            .navigationTitle("Plan a Position")
+            .navigationTitle("Plan a position")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -103,8 +111,8 @@ struct PlanView: View {
                     .onChange(of: timePicker) { _ in
                         switch timePicker {
                         case .normal: minuteSelected(clockMinutes)
-                        case .asap: timeString = "ASAP"
-                        case .soon: timeString = "SOON"
+                        case .asap: (timeString, timeAt) = ("ASAP", nil)
+                        case .soon: (timeString, timeAt) = ("SOON", nil)
                         }
                     }
                 }
@@ -114,14 +122,15 @@ struct PlanView: View {
                         // aspectRatio before frame: ClockView is a GeometryReader, so with
                         // the frame first it claimed a full-width square inside the
                         // ScrollView and pushed itself far below the picker.
-                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected)
+                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected,
+                                  now: pagingVM.now, clock: pagingVM.clock)
                             .aspectRatio(1, contentMode: .fit)
                             .frame(maxWidth: 360)
                         VStack(spacing: Spacing.sm) {
                             ForEach(beBackMinutes, id: \.self) { minute in
                                 Button {
                                     guard let mins = Int(minute) else { return }
-                                    minuteSelected(pagingVM.roundUpToNext5Minutes(minutes: mins))
+                                    select(pagingVM.clock.pick(minutesAhead: mins, now: pagingVM.now()))
                                     selectedPreset = minute
                                 } label: {
                                     SelectableChip(label: "\(minute) min", selected: selectedPreset == minute, minHeight: 44)
@@ -129,6 +138,7 @@ struct PlanView: View {
                                 .buttonStyle(.plain)
                                 .frame(width: 100)
                             }
+                            PickedTimeOnThisIPad(time: timeString ?? " ", at: timeAt, maxWidth: 120)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -139,12 +149,13 @@ struct PlanView: View {
 
                 Button(action: { create(overwrite: false) }) {
                     HStack {
-                        if working { ProgressView().tint(.white) }
-                        Text("Create plan")
+                        if working { ProgressView() }
+                        Text(planTitle)
                     }
+                    .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.main)
                 .controlSize(.large)
                 .disabled(!isSubmittable)
             }
@@ -154,37 +165,45 @@ struct PlanView: View {
 
     @ViewBuilder
     private func overwriteConfirm(_ conflict: ActionFailure) -> some View {
-        VStack(spacing: 20) {
-            Text("A plan for \(position ?? "") already exists"
-                 + (existingPlan.map { " (@ \(displayTime($0.time))\($0.status == "paged" ? ", already paged" : ""))" } ?? "")
-                 + ". Overwrite it?")
+        VStack(spacing: Spacing.xl) {
+            Text("\(position ?? "") already has a plan"
+                 + (existingPlan.map { " for \(displayTime($0.time))" } ?? "")
+                 + ". Replace it?")
+                .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
             if existingPlan?.status == "paged" {
-                Text("The outstanding page it created will be cancelled.")
-                    .font(.caption).foregroundColor(.secondary)
+                Text("Somebody is already paged for it. That page will be cancelled.")
+                    .foregroundColor(.quiet)
+                    .multilineTextAlignment(.center)
             }
-            HStack(spacing: 24) {
-                Button("Back") { pagingVM.dismiss(conflict) }
-                    .buttonStyle(.bordered)
-                Button("Overwrite", role: .destructive) { create(overwrite: true) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(working)
+            HStack(spacing: Spacing.xl * 2) {
+                Button { pagingVM.dismiss(conflict) } label: {
+                    Text("Back").frame(minWidth: 120, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                Button { create(overwrite: true) } label: {
+                    Text("Replace the plan").font(.headline).frame(minWidth: 200, minHeight: 44)
+                }
+                .buttonStyle(.main)
+                .disabled(working)
             }
+            .controlSize(.large)
+            // The question takes the place of the form under the same finger.
+            .ignoresEarlyTaps()
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func minuteSelected(_ minute: Int?) {
-        if let minute, let date = Calendar.current.date(bySetting: .minute, value: minute, of: Date()) {
-            clockMinutes = minute
-            selectedPreset = nil
-            timeString = BasicTime(fromDate: date)?.stringValue
-        } else {
-            clockMinutes = nil
-            selectedPreset = nil
-            timeString = nil
-        }
+        select(minute.map { pagingVM.clock.pick(minute: $0, now: pagingVM.now()) })
+    }
+
+    private func select(_ pick: FacilityClock.Pick?) {
+        clockMinutes = pick?.time.minutes
+        selectedPreset = nil
+        timeString = pick?.time.stringValue
+        timeAt = pick?.at
     }
 
     private func create(overwrite: Bool) {

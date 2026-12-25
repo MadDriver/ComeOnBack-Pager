@@ -37,7 +37,7 @@ enum TokenRefreshResult: Equatable {
     /// A valid access token is available — freshly rotated, or already rotated by a
     /// concurrent caller that won the single-flight race.
     case refreshed(accessToken: String)
-    /// The refresh chain is dead (`invalid_grant` / no stored token) — re-enroll.
+    /// The refresh chain is dead (refused by the sign-in server / no stored token) — re-enroll.
     case loggedOut
     /// A transient failure (e.g. network); tokens are left intact so a later attempt
     /// can succeed.

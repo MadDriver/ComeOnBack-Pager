@@ -38,7 +38,8 @@ final class PagingViewModel: ObservableObject {
     let confirmations = PassthroughSubject<ConsoleAction, Never>()
 
     private let api: APIClient
-    private let now: () -> Date
+    /// What the screens show as the current time too, so a test can stop every clock.
+    let now: () -> Date
     private let noticeDelay: TimeInterval
     private var awaitingBoard: [ConsoleAction] = []
 
@@ -115,6 +116,19 @@ final class PagingViewModel: ObservableObject {
         boardDate.flatMap { now().timeIntervalSince($0) > APIConfig.boardMaxAge ? $0 : nil }
     }
 
+    // MARK: - Times
+
+    /// The facility's; the iPad's until the first board.
+    var clock: FacilityClock { facility?.clock ?? FacilityClock() }
+
+    func moment(of beBack: BeBack) -> Date? {
+        clock.moment(of: beBack.stringValue, dueAt: beBack.dueAt, near: now())
+    }
+
+    func moment(of plan: PlannedPosition) -> Date? {
+        clock.moment(of: plan.time, near: now())
+    }
+
     // MARK: - Derived board lists
 
     private var allControllers: [Controller] {
@@ -133,7 +147,10 @@ final class PagingViewModel: ObservableObject {
         let now = self.now()
         return signedIn
             .filter { $0.status == .PAGED_BACK }
-            .sorted { timeRank($0.beBack?.stringValue, now: now) < timeRank($1.beBack?.stringValue, now: now) }
+            .sorted {
+                timeRank($0.beBack?.stringValue, dueAt: $0.beBack?.dueAt, now: now, on: clock)
+                    < timeRank($1.beBack?.stringValue, dueAt: $1.beBack?.dueAt, now: now, on: clock)
+            }
     }
 
     /// Effectively empty under v3 (the API signs controllers in as AVAILABLE, so they
@@ -214,7 +231,10 @@ final class PagingViewModel: ObservableObject {
         }
         queue.append(contentsOf: holes.map { AvailableRow.hole($0) })
         let now = self.now()
-        queue.sort { timeRank($0.queueTime, now: now) < timeRank($1.queueTime, now: now) }
+        queue.sort {
+            timeRank($0.queueTime, dueAt: $0.queueDueAt, now: now, on: clock)
+                < timeRank($1.queueTime, dueAt: $1.queueDueAt, now: now, on: clock)
+        }
 
         // Available: not paged, not on position. A team shows only when both members
         // are available (else its members appear as singles).
@@ -257,6 +277,34 @@ final class PagingViewModel: ObservableObject {
         return items
     }
 
+    // MARK: - What lies under a finger
+
+    /// The rows of both lists, top to bottom, and for a team whom its phone button is for.
+    /// While this stays the same a tap aimed at a row or its button still lands where it was
+    /// aimed, whatever else a refresh brought.
+    var boardOrder: [String] {
+        onPositionItems.map(\.id) + ["available"] + availableItems.map { row in
+            // Once the first of two without the app is reached, the button is the other's.
+            guard case .team(let unit, _) = row, let toCall = unit.stillToCall.first else { return row.id }
+            return "\(row.id) call \(toCall.initials)"
+        }
+    }
+
+    /// The banners `ActionBanners` shows, top to bottom, and which of them offer "Send
+    /// again". `ownActions` are the showing screen's own: those offer none.
+    func bannersShown(planPrompts showsPlanPrompts: Bool, ownActions: [ConsoleAction] = [], limit: Int = 3) -> [String] {
+        var shown: [String] = outdatedBoardDate == nil ? [] : ["old board"]
+        for failure in failures.prefix(limit) {
+            let isOwn = ownActions.contains { $0.id == failure.id }
+            let button = isRunning(failure.action) ? "sending" : advice(for: failure) == .retry && !isOwn ? "again" : "none"
+            shown.append("failure \(failure.id) \(button)")
+        }
+        if failures.count > limit { shown.append("more failures") }
+        if !notYetOnBoard.isEmpty { shown.append("not on the board yet") }
+        if showsPlanPrompts { shown += planPrompts.map { "plan \($0.id)" } }
+        return shown
+    }
+
     /// An unassigned plan whose position matches a just-created direct page — the
     /// reconciliation prompt (design spec §9.2). At most one plan per position, so the
     /// match is unambiguous.
@@ -278,7 +326,7 @@ final class PagingViewModel: ObservableObject {
         let earlier = failures.first { $0.id == action.id }
         let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
         return await run(
-            action, deadline: action.clockTime?.nearestDate(to: now()),
+            action, deadline: action.deadline(on: clock, now: now()),
             // A form can have been open while the board changed underneath it.
             checkingBoardFirst: inDoubt || outdatedBoardDate != nil || standing(of: action) != .unchanged
         )
@@ -340,7 +388,7 @@ final class PagingViewModel: ObservableObject {
             return true
         } catch {
             boardIsBehind()
-            logger.error("\(action.failureTitle): \(error)")
+            logger.error("\(action.summary): \(error)")
             let apiError = error as? APIError
             let outcomeUnknown = apiError?.outcomeUnknown ?? true
             record(ActionFailure(
@@ -387,8 +435,14 @@ final class PagingViewModel: ObservableObject {
             failures.removeAll { $0.id == action.id }
             return .alreadyDone
         case .changed:
+            // An earlier try whose reply was lost may have gone out before this changed.
+            let inDoubt = earlier?.outcomeUnknown == true
             record(ActionFailure(
-                action: action, reason: "Nothing was sent.", outcomeUnknown: false,
+                action: action,
+                reason: inDoubt
+                    ? "Nothing was sent now. The first try may have gone through before this changed."
+                    : "Nothing was sent.",
+                outcomeUnknown: inDoubt,
                 date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true,
                 change: facility.flatMap { action.change(on: $0) }
             ))
@@ -495,7 +549,7 @@ final class PagingViewModel: ObservableObject {
             try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
         case .splitTeam(let unit):
             try await api.splitTeam(id: unit.id)
-        case .createPlan(let position, let time, _, let overwrite, _):
+        case .createPlan(let position, let time, _, _, let overwrite, _):
             try await api.createPlanned(position: position, time: time, overwrite: overwrite)
         case .assignPlan(let plan, .controller(let controller)):
             try await api.assignPlanned(id: plan.id, controllerInitials: controller.initials)
@@ -522,23 +576,6 @@ final class PagingViewModel: ObservableObject {
 
     func listMessages() async throws -> [CannedMessage] {
         try await api.listMessages()
-    }
-
-    // MARK: - Utility
-
-    func roundUpToNext5Minutes(minutes: Int) -> Int? {
-        let calendar = Calendar.current
-        let dateToEdit = calendar.date(byAdding: .minute, value: minutes, to: Date())!
-        let currentMinutes = calendar.component(.minute, from: dateToEdit)
-
-        if currentMinutes % 5 != 0 {
-            let r = 5 - (currentMinutes % 5)
-            let minuteToAdd = minutes + r
-            let actualDate = calendar.date(byAdding: .minute, value: minuteToAdd, to: Date())!
-            return calendar.component(.minute, from: actualDate)
-        } else {
-            return calendar.component(.minute, from: dateToEdit)
-        }
     }
 }
 

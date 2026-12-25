@@ -78,7 +78,8 @@ final class LocalServer: @unchecked Sendable {
             path: String(request.path.dropFirst(board.count + 1)),
             body: body ?? [:],
             ifNoneMatch: request.headers["if-none-match"],
-            timeout: 0
+            timeout: 0,
+            token: stubAccessToken
         )
         switch stub.answer(recorded) {
         case .offline:

@@ -111,7 +111,7 @@ final class ConsoleFlowTests: XCTestCase {
         expectText(containing: "Nothing was sent. AB has since been paged for 10:10 LC1.")
         app.buttons["Close"].tap()
         waitForRow(toShow: ["10:10", "LC1"], notToShow: ["ASAP"])
-        XCTAssertFalse(app.buttons["Retry"].exists)
+        XCTAssertFalse(app.buttons["Send again"].exists)
         expectNothingMoreIsSent()
         XCTAssertEqual(server.writes.map(\.line), [])
     }
@@ -143,14 +143,14 @@ final class ConsoleFlowTests: XCTestCase {
         server.write = .offline
         app.buttons["Page"].tap()
         expectText(containing: "it may or may not have gone through")
-        XCTAssertFalse(app.buttons["Retry"].exists, "The form has its own button for this")
+        XCTAssertFalse(app.buttons["Send again"].exists, "The form has its own button for this")
         app.buttons["Close"].tap()
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Send again"].waitForExistence(timeout: 5))
         expectNothingMoreIsSent()
         XCTAssertEqual(server.writes.count, 1, "It was sent again without anyone asking")
 
         serverWillPage("ASAP", for: nil, version: 2)
-        app.buttons["Retry"].tap()
+        app.buttons["Send again"].tap()
         waitForRow(toShow: ["ASAP"])
         wait("the notice to go") { !app.buttons["Dismiss"].exists }
         expectNothingMoreIsSent()
@@ -172,7 +172,7 @@ final class ConsoleFlowTests: XCTestCase {
 
         waitForRow(toShow: ["10:10", "LC1"])
         expectText(containing: "The board has changed since: check AB")
-        XCTAssertFalse(app.buttons["Retry"].exists)
+        XCTAssertFalse(app.buttons["Send again"].exists)
         expectNothingMoreIsSent()
         XCTAssertEqual(server.writes.count, 1)
     }
@@ -185,7 +185,7 @@ final class ConsoleFlowTests: XCTestCase {
         choose("ASAP")
         server.board = .offline
         server.write = .offline
-        expectText(containing: "Board last updated")
+        expectText(containing: "This board is")
         app.buttons["Page"].tap()
         expectText(containing: "so nothing was sent")
         XCTAssertEqual(server.writes.map(\.line), [])
@@ -193,9 +193,9 @@ final class ConsoleFlowTests: XCTestCase {
 
         serverHas(available, version: 1)
         serverWillPage("ASAP", for: nil, version: 2)
-        XCTAssertTrue(app.buttons["Retry"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Send again"].waitForExistence(timeout: 15))
         expectNothingMoreIsSent()
-        app.buttons["Retry"].tap()
+        app.buttons["Send again"].tap()
         waitForRow(toShow: ["ASAP"])
         wait("the notice to go") { !app.buttons["Dismiss"].exists }
         expectNothingMoreIsSent()
@@ -245,11 +245,11 @@ final class ConsoleFlowTests: XCTestCase {
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         let list = app.collectionViews.firstMatch
-        XCTAssertTrue(app.staticTexts["Z0"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.initials("Z0").waitForExistence(timeout: 20))
         for name in ["Messages", "Teams", "Plan", "Sign out", "Sign in"] {
             XCTAssertTrue(app.buttons[name].isHittable, "\(name) can't be tapped")
         }
-        let last = app.staticTexts["Z8"]
+        let last = app.initials("Z8")
         // On the list itself: a swipe across the middle of the app misses it.
         for _ in 0..<6 where !last.exists || !last.isHittable { list.swipeUp(); pause(1) }
         XCTAssertTrue(last.exists && last.isHittable, "The last person can't be reached")
@@ -309,8 +309,9 @@ final class ConsoleFlowTests: XCTestCase {
     private func openForm(line: UInt = #line) {
         XCTAssertTrue(row.waitForExistence(timeout: 20), "AB is not on the board", line: line)
         let sent = server.writes.count
+        pause(0.6) // Right after a form closes, the board takes no taps.
         // On the initials: a tap on the row as a whole goes to its first button, the arrow.
-        row.staticTexts["AB"].tap()
+        row.initials("AB").tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), "The form did not open", line: line)
         XCTAssertEqual(server.writes.count, sent, "Opening the form sent something", line: line)
     }

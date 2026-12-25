@@ -11,10 +11,11 @@ import Foundation
 enum BoardJSON {
     /// `version` becomes the ETag, which the server moves with every accepted write.
     static func board(
-        controllers: [String], teams: [String] = [], plans: [String] = [], version: Int? = nil
+        controllers: [String], teams: [String] = [], plans: [String] = [], version: Int? = nil,
+        timeZone: String? = nil
     ) -> StubResponse {
         .http(200, """
-            {"name":"Test","lat":null,"lon":null,"areas":[{"name":"A","facility":"TST","positions":["LC1","LC2"],
+            {"name":"Test",\(timeZone.map { #""timeZone":"\#($0)","# } ?? "")"lat":null,"lon":null,"areas":[{"name":"A","facility":"TST","positions":["LC1","LC2"],
             "controllers":[\(controllers.joined(separator: ","))]}],
             "trainingTeams":[\(teams.joined(separator: ","))],
             "plannedPositions":[\(plans.joined(separator: ","))]}
@@ -23,13 +24,13 @@ enum BoardJSON {
 
     /// `minute` sets how long they have been in this status, `signedIn` this sign-in.
     static func controller(
-        _ initials: String, _ status: String, page: String? = nil, for position: String? = nil,
-        acknowledged: Bool = false, on at: String? = nil, minute: Int = 0, signedIn: Int = 0,
-        name: String? = nil
+        _ initials: String, _ status: String, page: String? = nil, dueAt: String? = nil, for position: String? = nil,
+        acknowledged: Bool = false, timeAcknowledged: Bool? = nil, positionAcknowledged: Bool? = nil,
+        on at: String? = nil, minute: Int = 0, signedIn: Int = 0, name: String? = nil, hasApp: Bool = true
     ) -> String {
         var fields = [
             #""initials":"\#(initials)","facility":"TST","area":"A","isDev":false"#,
-            #""status":"\#(status)","registered":true"#,
+            #""status":"\#(status)","registered":\#(hasApp)"#,
         ]
         if status != "NOT_SIGNED_IN" {
             fields.append(String(format: #""atTime":"2026-01-01T10:%02d:00Z""#, minute))
@@ -39,7 +40,10 @@ enum BoardJSON {
         }
         if let page {
             let forPosition = position.map { #","forPosition":"\#($0)""# } ?? #","forPosition":null"#
-            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(forPosition)}"#)
+            let due = dueAt.map { #","dueAt":"\#($0)""# } ?? ""
+            let parts = (timeAcknowledged.map { #","timeAcknowledged":\#($0)"# } ?? "")
+                + (positionAcknowledged.map { #","positionAcknowledged":\#($0)"# } ?? "")
+            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(parts)\#(forPosition)\#(due)}"#)
         } else {
             fields.append(#""beBack":null"#)
         }
@@ -63,4 +67,25 @@ enum BoardJSON {
 /// A local wall-clock time on a fixed day.
 func localTime(_ hour: Int, _ minute: Int, dayOffset: Int = 0) -> Date {
     Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 15 + dayOffset, hour: hour, minute: minute))!
+}
+
+/// A moment, whatever zone the test runs in: "2026-01-15T10:05:00-07:00".
+func moment(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+
+/// Until `restoreIPadZone`, as if the iPad were set to another time zone.
+func setIPadZone(_ name: String) { NSTimeZone.default = TimeZone(identifier: name)! }
+func restoreIPadZone() { NSTimeZone.default = systemZone }
+private let systemZone = NSTimeZone.system
+
+/// A clock a test can move.
+final class MovableClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ date: Date) { self.date = date }
+
+    var now: Date {
+        get { lock.withLock { date } }
+        set { lock.withLock { date = newValue } }
+    }
 }

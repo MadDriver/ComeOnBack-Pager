@@ -11,13 +11,14 @@
 import SwiftUI
 
 struct EmptyControllerView: View {
+    @Environment(\.boardScale) private var scale
     var message = "No controllers"
 
     var body: some View {
         Label(message, systemImage: "person.fill.xmark")
             .font(.body.weight(.medium))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: BoardColumns.rowHeight)
+            .foregroundStyle(Color.quiet)
+            .frame(maxWidth: .infinity, minHeight: BoardColumns.rowHeight * scale)
             .background(
                 RoundedRectangle(cornerRadius: Radius.card)
                     .strokeBorder(Color.tileFill, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))

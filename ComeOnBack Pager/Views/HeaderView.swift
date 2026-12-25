@@ -8,11 +8,14 @@
 import SwiftUI
 
 struct HeaderView: View {
+    var clock: () -> Date = Date.init
     @State var now = Date()
+    @EnvironmentObject var pagingVM: PagingViewModel
     @EnvironmentObject var displaySettings: DisplaySettings
     
-    var localTimeFormat: DateFormatter {
+    private func format(in zone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
+        formatter.timeZone = zone
         if displaySettings.useMilitaryTime {
             formatter.dateFormat = "HH:mm"
         } else {
@@ -29,24 +32,37 @@ struct HeaderView: View {
         return utcFormatter
     }
     
-    var localTimeString:String { localTimeFormat.string(from: now) }
+    var localTimeString: String { format(in: pagingVM.clock.timeZone).string(from: now) }
+    private var timeOnThisIPad: String? {
+        pagingVM.clock.timeOnThisIPad(at: now).map { _ in format(in: NSTimeZone.default).string(from: now) }
+    }
     var utcTimeString: String { utcFormat.string(from: now) }
     
     var updateTimer: Timer {
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true, block: { _ in
-            now = Date()
+            now = clock()
         })
     }
     
     var body: some View {
-        HStack(spacing: Spacing.sm) {
-            Text(localTimeString)
-                .onTapGesture { displaySettings.useMilitaryTime.toggle() }
-            Text("·").foregroundStyle(.secondary)
-            Text("\(utcTimeString)z")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Spacing.sm) {
+                Text(localTimeString)
+                    .onTapGesture { displaySettings.useMilitaryTime.toggle() }
+                    .accessibilityLabel("\(localTimeString) at the facility")
+                Text("·").foregroundStyle(Color.quiet).accessibilityHidden(true)
+                Text("\(utcTimeString) Z")
+                    .accessibilityLabel("\(utcTimeString) Zulu")
+            }
+            .font(.system(.title2).weight(.semibold).monospacedDigit())
+            if let timeOnThisIPad {
+                Text("\(timeOnThisIPad) on this iPad")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.quiet)
+            }
         }
-        .font(.system(.title2).weight(.semibold).monospacedDigit())
         .onAppear {
+            now = clock()
             let _ = updateTimer
         }
     }
@@ -54,8 +70,12 @@ struct HeaderView: View {
 
 }
 
+#if DEBUG
 struct HeaderView_Previews: PreviewProvider {
     static var previews: some View {
         HeaderView()
+            .environmentObject(PagingViewModel.preview)
+            .environmentObject(DisplaySettings())
     }
 }
+#endif

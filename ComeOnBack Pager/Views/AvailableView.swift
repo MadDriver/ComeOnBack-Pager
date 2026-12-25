@@ -20,7 +20,7 @@ struct AvailableView: View {
             BoardSectionTitle(title: "Available", count: pagingVM.availableItems.count)
 
             if pagingVM.availableItems.isEmpty {
-                EmptyControllerView(message: "No one available")
+                EmptyControllerView(message: "Nobody available")
             } else {
                 BoardColumnHeader()
                 List {

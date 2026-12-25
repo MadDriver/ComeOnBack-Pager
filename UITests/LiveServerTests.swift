@@ -36,7 +36,7 @@ final class LiveServerTests: XCTestCase {
     /// Runs with version 1.0 as the app under test.
     func test0EnrollOnTheOldApp() throws {
         app.launch()
-        enroll(with: given["COB_LIVE_CODE"]!, thenShows: "PLAN")
+        enroll(with: given["COB_LIVE_CODE"]!, from: "Enroll this workstation", thenShows: "PLAN")
         XCTAssertTrue(app.staticTexts["Q1"].waitForExistence(timeout: 20), "Q1 is not on the old app's board")
         picture("version-1.0-enrolled")
     }
@@ -44,7 +44,7 @@ final class LiveServerTests: XCTestCase {
     /// Runs after the new version was installed over it.
     func test1StillEnrolledAfterTheUpdate() async throws {
         app.launch()
-        XCTAssertFalse(app.buttons["Enroll this workstation"].waitForExistence(timeout: 12), "The update lost the enrollment")
+        XCTAssertFalse(app.buttons["Enroll this iPad"].waitForExistence(timeout: 12), "The update lost the enrollment")
         XCTAssertTrue(app.buttons["Plan"].exists, "Not the new board")
         picture("after-the-update")
         open("Q1")
@@ -66,9 +66,9 @@ final class LiveServerTests: XCTestCase {
         open("Q1")
         app.segmentedControls.buttons["Normal"].tap()
         app.buttons["30 min"].tap()
-        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Assign Q1 at '")).firstMatch
+        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Page Q1 at '")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        let time = String(title.label.dropFirst("Assign Q1 at ".count).prefix(5))
+        let time = String(title.label.dropFirst("Page Q1 at ".count).prefix(5))
         send()
         try await serverShows("Q1", time, "I1")
 
@@ -88,7 +88,7 @@ final class LiveServerTests: XCTestCase {
         try await Task.sleep(for: .seconds(30))
         try await secondConsolePages("Q2", "SOON", for: "I2")
         app.activate()
-        app.buttons["Assign"].tap()
+        app.buttons["Page"].tap()
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nothing was sent. Q2 has since been paged'"))
         XCTAssertTrue(notice.firstMatch.waitForExistence(timeout: 15), "No word about the other console's page")
@@ -105,7 +105,7 @@ final class LiveServerTests: XCTestCase {
         try await secondConsolePages("Q3", "SOON", for: "I2")
         app.activate()
         open("Q3")
-        let sawOtherPage = app.staticTexts["Assign Q3 SOON for I2"].exists
+        let sawOtherPage = app.staticTexts["Page Q3 SOON for I2"].exists
         app.buttons["Close"].tap()
         XCTAssertTrue(sawOtherPage, "The form opened without the other console's page")
         try await serverShows("Q3", "SOON", "I2")
@@ -152,7 +152,7 @@ final class LiveServerTests: XCTestCase {
         try await Task.sleep(for: .seconds(60))
         XCTAssertEqual(app.state, .runningBackgroundSuspended)
         app.activate()
-        app.buttons["Assign"].tap()
+        app.buttons["Page"].tap()
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nothing was sent. Q4 has since been paged'"))
         XCTAssertTrue(notice.firstMatch.waitForExistence(timeout: 15), "No word about the other console's page")
@@ -164,14 +164,15 @@ final class LiveServerTests: XCTestCase {
 
     func test7SignOutOfTheConsole() throws {
         launchOnBoard()
-        let top = app.buttons.allElementsBoundByIndex.filter { $0.frame.minY < 120 }
-        let menu = try XCTUnwrap(top.max { $0.frame.maxX < $1.frame.maxX }, "No buttons at the top")
-        menu.tap()
-        app.buttons["Sign out / re-enroll device"].tap()
-        XCTAssertTrue(app.buttons["Enroll this workstation"].waitForExistence(timeout: 15))
+        app.buttons["More"].tap()
+        app.buttons["Sign this iPad out…"].tap()
+        let sure = app.buttons["Sign this iPad out"]
+        XCTAssertTrue(sure.waitForExistence(timeout: 5), "It signs out without asking")
+        sure.tap()
+        XCTAssertTrue(app.buttons["Enroll this iPad"].waitForExistence(timeout: 15))
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["Enroll this workstation"].waitForExistence(timeout: 15), "Signed in again after a restart")
+        XCTAssertTrue(app.buttons["Enroll this iPad"].waitForExistence(timeout: 15), "Signed in again after a restart")
     }
 
     func test8Enroll() throws {
@@ -182,8 +183,8 @@ final class LiveServerTests: XCTestCase {
 
     // MARK: - The app
 
-    private func enroll(with code: String, thenShows button: String = "Plan") {
-        let enroll = app.buttons["Enroll this workstation"]
+    private func enroll(with code: String, from start: String = "Enroll this iPad", thenShows button: String = "Plan") {
+        let enroll = app.buttons[start]
         XCTAssertTrue(enroll.waitForExistence(timeout: 15), "Not on the enrollment screen")
         enroll.tap()
 
@@ -200,7 +201,7 @@ final class LiveServerTests: XCTestCase {
 
     private func launchOnBoard() {
         app.launch()
-        let plan = app.buttons["Plan"], needed = app.buttons["Enroll this workstation"]
+        let plan = app.buttons["Plan"], needed = app.buttons["Enroll this iPad"]
         for _ in 0..<40 where !plan.exists && !needed.exists { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5)) }
         // An old sign-in shows the board for a moment before the server refuses it.
         if needed.exists || needed.waitForExistence(timeout: 3) { enroll(with: given["COB_LIVE_CODE"]!) }
@@ -218,12 +219,13 @@ final class LiveServerTests: XCTestCase {
     private func open(_ who: String, line: UInt = #line) {
         let row = find(who)
         XCTAssertTrue(row.exists, "\(who) is not on the board", line: line)
-        row.staticTexts[who].tap()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6)) // Right after a form closes, the board takes no taps.
+        row.initials(who).tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), "The form did not open", line: line)
     }
 
     private func send() {
-        app.buttons["Assign"].tap()
+        app.buttons["Page"].tap()
         XCTAssertTrue(app.buttons["Plan"].waitForExistence(timeout: 15), "The form stayed open")
     }
 

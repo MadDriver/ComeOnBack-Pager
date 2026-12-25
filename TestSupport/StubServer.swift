@@ -16,6 +16,7 @@ struct RecordedRequest: Equatable {
     let body: NSDictionary
     let ifNoneMatch: String?
     let timeout: TimeInterval
+    let token: String?
 
     /// "POST controllers/AB/beback"
     var line: String { "\(method) \(path)" }
@@ -39,6 +40,8 @@ final class StubServer: @unchecked Sendable {
     private var gate: DispatchSemaphore?
     private var boardGateValue: DispatchSemaphore?
     private var writeHook: (@Sendable () -> Void)?
+    private var refusedTokens: [String: StubResponse] = [:]
+    private var refusalHook: (@Sendable (RecordedRequest) -> Void)?
 
     /// The answer to `GET /api/v3/TST`.
     var board: StubResponse {
@@ -69,11 +72,27 @@ final class StubServer: @unchecked Sendable {
         set { lock.withLock { writeHook = newValue } }
     }
 
+    /// The answers to requests with these tokens, given before anything is carried out.
+    var refusals: [String: StubResponse] {
+        get { lock.withLock { refusedTokens } }
+        set { lock.withLock { refusedTokens = newValue } }
+    }
+    /// Runs before a refusal is sent, for what happens while the request is under way.
+    var onRefusal: (@Sendable (RecordedRequest) -> Void)? {
+        get { lock.withLock { refusalHook } }
+        set { lock.withLock { refusalHook = newValue } }
+    }
+
     var requests: [RecordedRequest] { lock.withLock { recorded } }
     var writes: [RecordedRequest] { requests.filter { !$0.path.isEmpty } }
     var boardFetches: [RecordedRequest] { requests.filter { $0.path.isEmpty } }
 
     func answer(_ request: RecordedRequest) -> StubResponse {
+        if let refusal = request.token.flatMap({ refusals[$0] }) {
+            lock.withLock { recorded.append(request) }
+            onRefusal?(request)
+            return refusal
+        }
         if request.path.isEmpty {
             let (response, gate) = lock.withLock {
                 recorded.append(request)
@@ -93,11 +112,13 @@ final class StubServer: @unchecked Sendable {
 }
 
 /// An unsigned token for the made-up facility TST, valid for an hour.
-let stubAccessToken: String = {
-    let expiry = Int(Date().timeIntervalSince1970) + 3600
-    let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry)}"#.utf8).base64EncodedString()
+let stubAccessToken = makeStubToken("1")
+
+func makeStubToken(_ id: String, account: String = "1", expiresIn: Int = 3600) -> String {
+    let expiry = Int(Date().timeIntervalSince1970) + expiresIn
+    let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry),"jti":"\#(id)","sub":"\#(account)"}"#.utf8).base64EncodedString()
         .replacingOccurrences(of: "+", with: "-")
         .replacingOccurrences(of: "/", with: "_")
         .replacingOccurrences(of: "=", with: "")
     return "e30.\(payload).sig"
-}()
+}

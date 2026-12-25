@@ -18,13 +18,17 @@
 //    result is returned and before `inFlight` is cleared — so any later caller reads
 //    the durably-persisted new token, and a crash mid-refresh can't strand the user.
 //
+//  A refresh can take longer than the enrollment it belongs to. `generation` tells
+//  whether that enrollment is still there, so that a late answer neither replaces nor
+//  ends the next one.
+//
 
 import Foundation
 
 actor AuthManager {
     private let oauth: OAuthTokenClient
     private let store: TokenStoring
-    /// Invoked (best-effort) when a refresh clears the tokens on `invalid_grant`, so
+    /// Invoked (best-effort) when a refresh clears the tokens because it was refused, so
     /// the `@MainActor` `SessionStore` can drop to `.loggedOut` even when the refresh
     /// was triggered deep in the network layer rather than by an explicit logout.
     private let onInvalidated: (@Sendable () -> Void)?
@@ -32,6 +36,9 @@ actor AuthManager {
     /// The in-flight refresh, if one is running. Non-nil ⇒ a concurrent caller is
     /// mid-refresh and new callers must await it, not start their own.
     private var inFlight: Task<String, Error>?
+
+    /// Goes up with every enrollment and sign-out, but not when a login is renewed.
+    private var generation = 0
 
     init(
         oauth: OAuthTokenClient = URLSessionOAuthClient(),
@@ -72,6 +79,7 @@ actor AuthManager {
         let tokens = StoredTokens(accessToken: raw.accessToken, refreshToken: refresh)
         do {
             try store.save(tokens)
+            startNewGeneration()
         } catch {
             return .failed(message: "Enrollment failed: could not store credentials.")
         }
@@ -103,13 +111,14 @@ actor AuthManager {
             return await result(of: inFlight)
         }
         // Only this caller reaches past the assignment; coalescing callers return via
-        // the branch above and never touch `inFlight`. So clearing it unconditionally
-        // once the task completes is correct (no other code can reassign it while it
-        // is non-nil — that is exactly what forces others to coalesce).
-        let task = Task { try await performRefresh(previous: previous) }
+        // the branch above and never touch `inFlight`. Within one generation nobody else
+        // can reassign it while it is non-nil, so clearing it afterwards is correct; in a
+        // later generation it is someone else's.
+        let started = generation
+        let task = Task { try await performRefresh(previous: previous, started: started) }
         inFlight = task
         let outcome = await result(of: task)
-        inFlight = nil
+        if generation == started { inFlight = nil }
         return outcome
     }
 
@@ -127,8 +136,9 @@ actor AuthManager {
     }
 
     /// The actual rotation, run inside the single-flight `Task`. Persists the new pair
-    /// before returning.
-    private func performRefresh(previous: String?) async throws -> String {
+    /// before returning. If the enrollment ended meanwhile, nothing is stored or cleared.
+    private func performRefresh(previous: String?, started: Int) async throws -> String {
+        guard generation == started else { throw RefreshFailure.enrollmentChanged }
         guard let current = try? store.load() else { throw RefreshFailure.loggedOut }
 
         // A concurrent caller already rotated: return the fresh token as-is.
@@ -139,7 +149,9 @@ actor AuthManager {
         let raw: RawTokens
         do {
             raw = try await oauth.refresh(refreshToken: current.refreshToken)
-        } catch let error as OAuthError where error.isInvalidGrant {
+        } catch where generation != started {
+            throw RefreshFailure.enrollmentChanged
+        } catch let error as OAuthError where error == .refused {
             try? store.clear()
             onInvalidated?()
             throw RefreshFailure.loggedOut
@@ -148,6 +160,7 @@ actor AuthManager {
         } catch {
             throw RefreshFailure.transient("Could not refresh session.")
         }
+        guard generation == started else { throw RefreshFailure.enrollmentChanged }
 
         let rotated = StoredTokens(
             accessToken: raw.accessToken,
@@ -166,12 +179,32 @@ actor AuthManager {
     func revokeAndClear() async {
         let current = try? store.load()
         try? store.clear()
+        startNewGeneration()
         if let current {
             try? await oauth.revoke(refreshToken: current.refreshToken)
         }
     }
 
+    /// Clear the login whose access token the server refused, nil if there was none. False,
+    /// and nothing happens, if another one is stored by now.
+    func clear(refused token: String?) -> Bool {
+        let current = try? store.load()
+        if let current, current.accessToken != token { return false }
+        try? store.clear()
+        startNewGeneration()
+        if let current {
+            // Not awaited: it can hang for as long as the connection does.
+            Task { try? await oauth.revoke(refreshToken: current.refreshToken) }
+        }
+        return true
+    }
+
     // MARK: - Helpers
+
+    private func startNewGeneration() {
+        generation += 1
+        inFlight = nil
+    }
 
     private func loginMessage(for error: Error) -> String {
         if let oauth = error as? OAuthError, oauth == .network {
@@ -185,5 +218,8 @@ actor AuthManager {
     private enum RefreshFailure: Error {
         case loggedOut
         case transient(String)
+
+        /// Not `.loggedOut`: that would end the next enrollment.
+        static let enrollmentChanged = transient("Could not refresh session.")
     }
 }
