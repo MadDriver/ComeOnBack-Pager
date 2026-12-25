@@ -49,6 +49,11 @@ struct PictureButtons {
         return filledShape(at: Int(box.midX), Int(box.minY) - 3)
     }
 
+    /// Where the words are that match.
+    func box(where matches: (String) -> Bool) -> CGRect? {
+        words.first(where: { matches($0.text) })?.box
+    }
+
     /// How high the words are that match, in points.
     func height(where matches: (String) -> Bool) -> CGFloat? {
         words.first(where: { matches($0.text) })?.box.height

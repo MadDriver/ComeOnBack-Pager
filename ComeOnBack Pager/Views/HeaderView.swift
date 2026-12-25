@@ -44,14 +44,19 @@ struct HeaderView: View {
         })
     }
     
+    /// Which of the two times it is. Dimmer than the digits, which are what people look for.
+    private func mark(_ letter: String) -> Text {
+        Text(" " + letter).foregroundColor(.quiet)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Spacing.sm) {
-                Text(localTimeString)
+                (Text(localTimeString) + mark("L"))
                     .onTapGesture { displaySettings.useMilitaryTime.toggle() }
                     .accessibilityLabel("\(localTimeString) at the facility")
                 Text("·").foregroundStyle(Color.quiet).accessibilityHidden(true)
-                Text("\(utcTimeString) Z")
+                (Text(utcTimeString) + mark("Z"))
                     .accessibilityLabel("\(utcTimeString) Zulu")
             }
             .font(.system(.title2).weight(.semibold).monospacedDigit())
