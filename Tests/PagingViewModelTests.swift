@@ -134,14 +134,17 @@ final class PagingViewModelTests: XCTestCase {
 
     func testTimesMoreThanTwelveHoursAwayBelongToTheNeighbouringDay() throws {
         let night = localTime(23, 50), morning = localTime(0, 5), noon = localTime(12, 0)
-        XCTAssertEqual(try BasicTime("00:05").minutesAway(from: night), 15)
-        XCTAssertEqual(try BasicTime("23:40").minutesAway(from: night), -10)
-        XCTAssertEqual(try BasicTime("23:55").minutesAway(from: morning), -10)
-        XCTAssertEqual(try BasicTime("00:15").minutesAway(from: morning), 10)
-        XCTAssertEqual(try BasicTime("00:00").minutesAway(from: noon), -720)
-        XCTAssertEqual(try BasicTime("23:59").minutesAway(from: noon), 719)
-        XCTAssertEqual(try BasicTime("00:05").nearestDate(to: night), localTime(0, 5, dayOffset: 1))
-        XCTAssertEqual(try BasicTime("23:55").nearestDate(to: morning), localTime(23, 55, dayOffset: -1))
+        func minutesAway(_ time: String, from now: Date) throws -> Double {
+            FacilityClock().moment(of: try BasicTime(time), near: now).timeIntervalSince(now) / 60
+        }
+        XCTAssertEqual(try minutesAway("00:05", from: night), 15)
+        XCTAssertEqual(try minutesAway("23:40", from: night), -10)
+        XCTAssertEqual(try minutesAway("23:55", from: morning), -10)
+        XCTAssertEqual(try minutesAway("00:15", from: morning), 10)
+        XCTAssertEqual(try minutesAway("00:00", from: noon), -720)
+        XCTAssertEqual(try minutesAway("23:59", from: noon), 719)
+        XCTAssertEqual(FacilityClock().moment(of: try BasicTime("00:05"), near: night), localTime(0, 5, dayOffset: 1))
+        XCTAssertEqual(FacilityClock().moment(of: try BasicTime("23:55"), near: morning), localTime(23, 55, dayOffset: -1))
     }
 
     func testSelectionHiddenByAFilterIsStillSentAndCounted() async {
@@ -154,10 +157,10 @@ final class PagingViewModelTests: XCTestCase {
         XCTAssertEqual(RosterSelection([], in: roster, visible: roster).buttonTitle("Sign in"), "Sign in")
     }
 
-    func testMinutePresetsLandOnFiveMinuteMarks() throws {
+    func testMinutePresetsLandOnFiveMinuteMarks() {
         for preset in [10, 15, 30, 40] {
-            let minute = try XCTUnwrap(viewModel.roundUpToNext5Minutes(minutes: preset))
-            XCTAssertEqual(minute % 5, 0)
+            let pick = viewModel.clock.pick(minutesAhead: preset, now: Date())
+            XCTAssertEqual(pick.time.minutes % 5, 0)
         }
     }
 }

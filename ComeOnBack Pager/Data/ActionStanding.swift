@@ -55,7 +55,7 @@ extension ConsoleAction {
             return board.trainingTeams.contains { $0.ojti == ojti.initials && $0.trainee == trainee.initials }
         case .splitTeam(let unit):
             return !board.trainingTeams.contains { $0.id == unit.id }
-        case .createPlan(let position, let time, let existing, _, _):
+        case .createPlan(let position, let time, _, let existing, _, _):
             guard let plan = board.plan(forPosition: position), plan.id != existing?.id else { return false }
             return displayTime(plan.time) == displayTime(time)
         case .assignPlan(let plan, .controller(let controller)), .adoptPlan(let plan, let controller, _):
@@ -91,7 +91,7 @@ extension ConsoleAction {
                 && !board.trainingTeams.contains { pair.contains($0.ojti) || pair.contains($0.trainee) }
         case .splitTeam(let unit):
             return board.isUnchanged(.team(unit))
-        case .createPlan(let position, _, let existing, _, _):
+        case .createPlan(let position, _, _, let existing, _, _):
             return board.plan(forPosition: position) == existing
         case .assignPlan(let plan, let target):
             return board.current(plan) == plan && board.isUnchanged(target)

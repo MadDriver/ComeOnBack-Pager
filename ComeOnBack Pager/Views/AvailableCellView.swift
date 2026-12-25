@@ -27,9 +27,10 @@ struct AvailableCellView: View {
                 .controllerColumn()
 
             ZStack {
-                if let beBack = controller.beBack { Text(beBack.stringValue) }
+                if let beBack = controller.beBack {
+                    RecallTimeLabel(time: beBack.stringValue, at: pagingVM.moment(of: beBack))
+                }
             }
-            .font(.title3.weight(.semibold).monospacedDigit())
             .frame(width: BoardColumns.time)
 
             ZStack {

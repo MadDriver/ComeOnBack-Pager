@@ -10,10 +10,11 @@ import Foundation
 enum BoardJSON {
     /// `version` becomes the ETag, which the server moves with every accepted write.
     static func board(
-        controllers: [String], teams: [String] = [], plans: [String] = [], version: Int? = nil
+        controllers: [String], teams: [String] = [], plans: [String] = [], version: Int? = nil,
+        timeZone: String? = nil
     ) -> StubResponse {
         .http(200, """
-            {"name":"Test","areas":[{"name":"A","positions":["LC1","LC2"],
+            {"name":"Test",\(timeZone.map { #""timeZone":"\#($0)","# } ?? "")"areas":[{"name":"A","positions":["LC1","LC2"],
             "controllers":[\(controllers.joined(separator: ","))]}],
             "trainingTeams":[\(teams.joined(separator: ","))],
             "plannedPositions":[\(plans.joined(separator: ","))]}
@@ -22,7 +23,7 @@ enum BoardJSON {
 
     /// `minute` sets how long they have been in this status, `signedIn` this sign-in.
     static func controller(
-        _ initials: String, _ status: String, page: String? = nil, for position: String? = nil,
+        _ initials: String, _ status: String, page: String? = nil, dueAt: String? = nil, for position: String? = nil,
         acknowledged: Bool = false, on at: String? = nil, minute: Int = 0, signedIn: Int = 0,
         name: String? = nil
     ) -> String {
@@ -33,7 +34,8 @@ enum BoardJSON {
         }
         if let page {
             let forPosition = position.map { #","forPosition":"\#($0)""# } ?? ""
-            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(forPosition)}"#)
+            let due = dueAt.map { #","dueAt":"\#($0)""# } ?? ""
+            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(forPosition)\#(due)}"#)
         }
         if let at { fields.append(#""position":"\#(at)""#) }
         if let name { fields.append(#""name":"\#(name)""#) }
@@ -56,3 +58,11 @@ enum BoardJSON {
 func localTime(_ hour: Int, _ minute: Int, dayOffset: Int = 0) -> Date {
     Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 15 + dayOffset, hour: hour, minute: minute))!
 }
+
+/// A moment, whatever zone the test runs in: "2026-01-15T10:05:00-07:00".
+func moment(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+
+/// Until `restoreIPadZone`, as if the iPad were set to another time zone.
+func setIPadZone(_ name: String) { NSTimeZone.default = TimeZone(identifier: name)! }
+func restoreIPadZone() { NSTimeZone.default = systemZone }
+private let systemZone = NSTimeZone.system

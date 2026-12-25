@@ -51,6 +51,8 @@ struct PagingView: View {
 
     // The current selected time/position
     @State var beBackTimeString: String?
+    /// The moment that time means.
+    @State private var beBackAt: Date?
     @State var beBackPosition: String?
 
     // Handle the two sources of user input
@@ -128,10 +130,13 @@ struct PagingView: View {
     @ViewBuilder
     private var pagingBody: some View {
         VStack(spacing: Spacing.lg) {
-            Text(beBackText)
-                .font(.title2).bold()
-                .lineLimit(2).minimumScaleFactor(0.3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(beBackText)
+                    .font(.title2).bold()
+                    .lineLimit(2).minimumScaleFactor(0.3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                PickedTimeOnThisIPad(at: beBackAt)
+            }
 
             HStack(alignment: .top, spacing: Spacing.xl) {
                 positionGrid
@@ -175,12 +180,15 @@ struct PagingView: View {
                 newMinuteSelected(minute: lead.beBack?.atTime?.minutes)
             case .asap:
                 beBackTimeString = "ASAP"
+                beBackAt = nil
             case .soon:
                 beBackTimeString = "SOON"
+                beBackAt = nil
             }
         }
         .onAppear {
             beBackTimeString = lead.beBack?.stringValue
+            beBackAt = lead.beBack.flatMap(pagingVM.moment)
             beBackPosition = lead.beBack?.forPosition
             if beBackTimeString == "ASAP" {
                 timePicker = .asap
@@ -315,7 +323,8 @@ struct PagingView: View {
 
     @ViewBuilder
     private var rightClockView: some View {
-        ClockView(selectedMinute: clockBeBackMinutes, onMinuteSelected: newMinuteSelected, now: pagingVM.now)
+        ClockView(selectedMinute: clockBeBackMinutes, onMinuteSelected: newMinuteSelected,
+                  now: pagingVM.now, clock: pagingVM.clock)
             .frame(maxWidth: 360)
             .aspectRatio(1, contentMode: .fit)
 
@@ -323,7 +332,7 @@ struct PagingView: View {
             ForEach(beBackMinutes, id: \.self) { minute in
                 Button {
                     guard let minutesAsInt = Int(minute) else { return }
-                    newMinuteSelected(minute: pagingVM.roundUpToNext5Minutes(minutes: minutesAsInt))
+                    select(pagingVM.clock.pick(minutesAhead: minutesAsInt, now: pagingVM.now()))
                     self.selectedBeBackMinutes = minute
                 } label: {
                     SelectableChip(label: "\(minute) min", selected: selectedBeBackMinutes == minute, minHeight: 44)
@@ -363,17 +372,14 @@ extension PagingView {
 
     func newMinuteSelected(minute: Int?) {
         logger.debug("newTimeSelected \(String(describing:minute))")
-        if let minutes = minute,
-           let newDate = Calendar.current.date(bySetting: .minute, value: minutes, of: Date()) {
-            let beBackTime = BasicTime(fromDate: newDate)
-            self.clockBeBackMinutes = minutes
-            self.selectedBeBackMinutes = nil
-            self.beBackTimeString = beBackTime?.stringValue
-        } else {
-            self.clockBeBackMinutes = nil
-            self.selectedBeBackMinutes = nil
-            self.beBackTimeString = nil
-        }
+        select(minute.map { pagingVM.clock.pick(minute: $0, now: pagingVM.now()) })
+    }
+
+    private func select(_ pick: FacilityClock.Pick?) {
+        clockBeBackMinutes = pick?.time.minutes
+        selectedBeBackMinutes = nil
+        beBackTimeString = pick?.time.stringValue
+        beBackAt = pick?.at
     }
 
     func cancelPage() {
@@ -386,7 +392,7 @@ extension PagingView {
             return
         }
 
-        performThenClose(.page(targetAsOpened, BeBack(timeString: beBackTime, forPosition: beBackPosition)))
+        performThenClose(.page(targetAsOpened, BeBack(timeString: beBackTime, dueAt: beBackAt, forPosition: beBackPosition)))
     }
 
     private func split() {

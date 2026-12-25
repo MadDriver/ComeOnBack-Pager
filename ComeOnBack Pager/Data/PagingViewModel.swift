@@ -116,6 +116,19 @@ final class PagingViewModel: ObservableObject {
         boardDate.flatMap { now().timeIntervalSince($0) > APIConfig.boardMaxAge ? $0 : nil }
     }
 
+    // MARK: - Times
+
+    /// The facility's; the iPad's until the first board.
+    var clock: FacilityClock { facility?.clock ?? FacilityClock() }
+
+    func moment(of beBack: BeBack) -> Date? {
+        clock.moment(of: beBack.stringValue, dueAt: beBack.dueAt, near: now())
+    }
+
+    func moment(of plan: PlannedPosition) -> Date? {
+        clock.moment(of: plan.time, near: now())
+    }
+
     // MARK: - Derived board lists
 
     private var allControllers: [Controller] {
@@ -134,7 +147,10 @@ final class PagingViewModel: ObservableObject {
         let now = self.now()
         return signedIn
             .filter { $0.status == .PAGED_BACK }
-            .sorted { timeRank($0.beBack?.stringValue, now: now) < timeRank($1.beBack?.stringValue, now: now) }
+            .sorted {
+                timeRank($0.beBack?.stringValue, dueAt: $0.beBack?.dueAt, now: now, on: clock)
+                    < timeRank($1.beBack?.stringValue, dueAt: $1.beBack?.dueAt, now: now, on: clock)
+            }
     }
 
     /// Effectively empty under v3 (the API signs controllers in as AVAILABLE, so they
@@ -215,7 +231,10 @@ final class PagingViewModel: ObservableObject {
         }
         queue.append(contentsOf: holes.map { AvailableRow.hole($0) })
         let now = self.now()
-        queue.sort { timeRank($0.queueTime, now: now) < timeRank($1.queueTime, now: now) }
+        queue.sort {
+            timeRank($0.queueTime, dueAt: $0.queueDueAt, now: now, on: clock)
+                < timeRank($1.queueTime, dueAt: $1.queueDueAt, now: now, on: clock)
+        }
 
         // Available: not paged, not on position. A team shows only when both members
         // are available (else its members appear as singles).
@@ -279,7 +298,7 @@ final class PagingViewModel: ObservableObject {
         let earlier = failures.first { $0.id == action.id }
         let inDoubt = earlier?.outcomeUnknown == true || awaitingBoard.contains { $0.id == action.id }
         return await run(
-            action, deadline: action.clockTime?.nearestDate(to: now()),
+            action, deadline: action.deadline(on: clock, now: now()),
             // A form can have been open while the board changed underneath it.
             checkingBoardFirst: inDoubt || outdatedBoardDate != nil || standing(of: action) != .unchanged
         )
@@ -496,7 +515,7 @@ final class PagingViewModel: ObservableObject {
             try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
         case .splitTeam(let unit):
             try await api.splitTeam(id: unit.id)
-        case .createPlan(let position, let time, _, let overwrite, _):
+        case .createPlan(let position, let time, _, _, let overwrite, _):
             try await api.createPlanned(position: position, time: time, overwrite: overwrite)
         case .assignPlan(let plan, .controller(let controller)):
             try await api.assignPlanned(id: plan.id, controllerInitials: controller.initials)
@@ -523,23 +542,6 @@ final class PagingViewModel: ObservableObject {
 
     func listMessages() async throws -> [CannedMessage] {
         try await api.listMessages()
-    }
-
-    // MARK: - Utility
-
-    func roundUpToNext5Minutes(minutes: Int) -> Int? {
-        let calendar = Calendar.current
-        let dateToEdit = calendar.date(byAdding: .minute, value: minutes, to: Date())!
-        let currentMinutes = calendar.component(.minute, from: dateToEdit)
-
-        if currentMinutes % 5 != 0 {
-            let r = 5 - (currentMinutes % 5)
-            let minuteToAdd = minutes + r
-            let actualDate = calendar.date(byAdding: .minute, value: minuteToAdd, to: Date())!
-            return calendar.component(.minute, from: actualDate)
-        } else {
-            return calendar.component(.minute, from: dateToEdit)
-        }
     }
 }
 

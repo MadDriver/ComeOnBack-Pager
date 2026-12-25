@@ -32,8 +32,9 @@ struct ActionBanners: View {
             if let date = pagingVM.outdatedBoardDate {
                 BannerStrip(
                     color: .pendingOrange, icon: "wifi.exclamationmark",
-                    title: "Board last updated \(BasicTime(fromDate: date)?.stringValue ?? "")",
-                    detail: "Others may have changed it since."
+                    title: "Board last updated \(pagingVM.clock.time(at: date).stringValue)",
+                    detail: (pagingVM.clock.timeOnThisIPad(at: date).map { "\($0.stringValue) on this iPad. " } ?? "")
+                        + "Others may have changed it since."
                 ) { EmptyView() }
                 .padding(.horizontal, Spacing.lg)
                 .padding(.top, Spacing.sm)
@@ -72,7 +73,7 @@ struct ActionBanners: View {
         return BannerStrip(
             color: .red, icon: "exclamationmark.triangle.fill",
             title: failure.title,
-            detail: "\(failure.date.formatted(date: .omitted, time: .shortened)) — \(failure.explanation(advice))"
+            detail: "\(clockText(failure.date)) — \(failure.explanation(advice))"
         ) {
             if retrying {
                 ProgressView()
@@ -93,6 +94,18 @@ struct ActionBanners: View {
             .disabled(retrying)
             .accessibilityLabel("Dismiss")
         }
+    }
+
+    /// "10:05 AM", and in another zone "10:05 AM (11:05 AM on this iPad)".
+    private func clockText(_ date: Date) -> String {
+        func text(in zone: TimeZone) -> String {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened)
+            style.timeZone = zone
+            return date.formatted(style)
+        }
+        let time = text(in: pagingVM.clock.timeZone)
+        guard pagingVM.clock.timeOnThisIPad(at: date) != nil else { return time }
+        return "\(time) (\(text(in: NSTimeZone.default)) on this iPad)"
     }
 
     private func planBanner(_ prompt: PlanPrompt) -> some View {

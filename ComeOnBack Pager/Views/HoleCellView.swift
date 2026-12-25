@@ -10,6 +10,8 @@
 import SwiftUI
 
 struct HoleCellView: View {
+    @EnvironmentObject var pagingVM: PagingViewModel
+
     var plan: PlannedPosition
 
     var body: some View {
@@ -22,8 +24,7 @@ struct HoleCellView: View {
                 .font(.title3).bold()
                 .controllerColumn()
 
-            Text(displayTime(plan.time))
-                .font(.title3.weight(.semibold).monospacedDigit())
+            RecallTimeLabel(time: displayTime(plan.time), at: pagingVM.moment(of: plan))
                 .frame(width: BoardColumns.time)
 
             Text("UNASSIGNED")
@@ -41,6 +42,7 @@ struct HoleCellView: View {
     }
 }
 
+#if DEBUG
 struct HoleCellView_Previews: PreviewProvider {
     static var previews: some View {
         List {
@@ -49,5 +51,7 @@ struct HoleCellView_Previews: PreviewProvider {
                 status: "planned", controllerInitials: nil, teamId: nil
             ))
         }
+        .environmentObject(PagingViewModel.preview)
     }
 }
+#endif

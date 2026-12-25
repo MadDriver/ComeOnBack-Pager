@@ -55,6 +55,15 @@ enum AvailableRow: Identifiable, Hashable {
         }
     }
 
+    /// The moment that time means, if the server says.
+    var queueDueAt: Date? {
+        switch self {
+        case .single(let c, _): return c.beBack?.dueAt
+        case .team(let u, _): return u.beBack?.dueAt
+        case .hole: return nil
+        }
+    }
+
     /// The sign-on `atTime` used to order the available (non-paged) part; nil for holes.
     var atTime: Date? {
         switch self {
@@ -79,17 +88,17 @@ enum OnPositionRow: Identifiable, Hashable {
     }
 }
 
-/// Callup-queue sort key: ASAP first, then SOON, then `HH:MM` soonest first (across
-/// midnight too, see `BasicTime.minutesAway`), unknown
-/// sentinels last (mirrors `board.ts:timeRank`). Applied to be-back / plan times so
-/// paged controllers, teams, and plan holes interleave in one ordered list.
-func timeRank(_ time: String?, now: Date) -> (Int, Int) {
+/// Callup-queue sort key: ASAP first, then SOON, then `HH:MM` by the moment it means (see
+/// `FacilityClock.moment`), unknown sentinels last (mirrors `board.ts:timeRank`). Applied to
+/// be-back / plan times so paged controllers, teams, and plan holes interleave in one ordered
+/// list.
+func timeRank(_ time: String?, dueAt: Date?, now: Date, on clock: FacilityClock) -> (Int, TimeInterval) {
     switch time {
     case "ASAP": return (0, 0)
     case "SOON": return (1, 0)
     default:
-        guard let time, let t = try? BasicTime(time) else { return (3, 0) }
-        return (2, t.minutesAway(from: now))
+        guard let moment = clock.moment(of: time, dueAt: dueAt, near: now) else { return (3, 0) }
+        return (2, moment.timeIntervalSince(now))
     }
 }
 

@@ -10,10 +10,12 @@ import SwiftUI
 struct HeaderView: View {
     var clock: () -> Date = Date.init
     @State var now = Date()
+    @EnvironmentObject var pagingVM: PagingViewModel
     @EnvironmentObject var displaySettings: DisplaySettings
     
-    var localTimeFormat: DateFormatter {
+    private func format(in zone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
+        formatter.timeZone = zone
         if displaySettings.useMilitaryTime {
             formatter.dateFormat = "HH:mm"
         } else {
@@ -30,7 +32,10 @@ struct HeaderView: View {
         return utcFormatter
     }
     
-    var localTimeString:String { localTimeFormat.string(from: now) }
+    var localTimeString: String { format(in: pagingVM.clock.timeZone).string(from: now) }
+    private var timeOnThisIPad: String? {
+        pagingVM.clock.timeOnThisIPad(at: now).map { _ in format(in: NSTimeZone.default).string(from: now) }
+    }
     var utcTimeString: String { utcFormat.string(from: now) }
     
     var updateTimer: Timer {
@@ -40,13 +45,20 @@ struct HeaderView: View {
     }
     
     var body: some View {
-        HStack(spacing: Spacing.sm) {
-            Text(localTimeString)
-                .onTapGesture { displaySettings.useMilitaryTime.toggle() }
-            Text("·").foregroundStyle(.secondary)
-            Text("\(utcTimeString)z")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Spacing.sm) {
+                Text(localTimeString)
+                    .onTapGesture { displaySettings.useMilitaryTime.toggle() }
+                Text("·").foregroundStyle(.secondary)
+                Text("\(utcTimeString)z")
+            }
+            .font(.system(.title2).weight(.semibold).monospacedDigit())
+            if let timeOnThisIPad {
+                Text("\(timeOnThisIPad) on this iPad")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
-        .font(.system(.title2).weight(.semibold).monospacedDigit())
         .onAppear {
             now = clock()
             let _ = updateTimer
@@ -56,8 +68,12 @@ struct HeaderView: View {
 
 }
 
+#if DEBUG
 struct HeaderView_Previews: PreviewProvider {
     static var previews: some View {
         HeaderView()
+            .environmentObject(PagingViewModel.preview)
+            .environmentObject(DisplaySettings())
     }
 }
+#endif

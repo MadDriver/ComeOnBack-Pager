@@ -15,6 +15,8 @@ struct PlanView: View {
 
     @State private var position: String?
     @State private var timeString: String?
+    /// The moment that time means.
+    @State private var timeAt: Date?
     @State private var clockMinutes: Int?
     @State private var selectedPreset: String?
     @State private var timePicker: TimeASAPPicker = .normal
@@ -40,11 +42,11 @@ struct PlanView: View {
     }
 
     private var planAction: ConsoleAction {
-        .createPlan(position: position ?? "", time: timeString ?? "", existing: existingPlan,
+        .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt, existing: existingPlan,
                     overwrite: false, attempt: attempt)
     }
     private var overwriteAction: ConsoleAction {
-        .createPlan(position: position ?? "", time: timeString ?? "",
+        .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt,
                     existing: (askedOn ?? pagingVM.facility)?.plan(forPosition: position ?? ""),
                     overwrite: true, attempt: attempt)
     }
@@ -103,8 +105,8 @@ struct PlanView: View {
                     .onChange(of: timePicker) { _ in
                         switch timePicker {
                         case .normal: minuteSelected(clockMinutes)
-                        case .asap: timeString = "ASAP"
-                        case .soon: timeString = "SOON"
+                        case .asap: (timeString, timeAt) = ("ASAP", nil)
+                        case .soon: (timeString, timeAt) = ("SOON", nil)
                         }
                     }
                 }
@@ -114,14 +116,15 @@ struct PlanView: View {
                         // aspectRatio before frame: ClockView is a GeometryReader, so with
                         // the frame first it claimed a full-width square inside the
                         // ScrollView and pushed itself far below the picker.
-                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected, now: pagingVM.now)
+                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected,
+                                  now: pagingVM.now, clock: pagingVM.clock)
                             .aspectRatio(1, contentMode: .fit)
                             .frame(maxWidth: 360)
                         VStack(spacing: Spacing.sm) {
                             ForEach(beBackMinutes, id: \.self) { minute in
                                 Button {
                                     guard let mins = Int(minute) else { return }
-                                    minuteSelected(pagingVM.roundUpToNext5Minutes(minutes: mins))
+                                    select(pagingVM.clock.pick(minutesAhead: mins, now: pagingVM.now()))
                                     selectedPreset = minute
                                 } label: {
                                     SelectableChip(label: "\(minute) min", selected: selectedPreset == minute, minHeight: 44)
@@ -129,6 +132,7 @@ struct PlanView: View {
                                 .buttonStyle(.plain)
                                 .frame(width: 100)
                             }
+                            PickedTimeOnThisIPad(time: timeString ?? " ", at: timeAt, maxWidth: 120)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -176,15 +180,14 @@ struct PlanView: View {
     }
 
     private func minuteSelected(_ minute: Int?) {
-        if let minute, let date = Calendar.current.date(bySetting: .minute, value: minute, of: Date()) {
-            clockMinutes = minute
-            selectedPreset = nil
-            timeString = BasicTime(fromDate: date)?.stringValue
-        } else {
-            clockMinutes = nil
-            selectedPreset = nil
-            timeString = nil
-        }
+        select(minute.map { pagingVM.clock.pick(minute: $0, now: pagingVM.now()) })
+    }
+
+    private func select(_ pick: FacilityClock.Pick?) {
+        clockMinutes = pick?.time.minutes
+        selectedPreset = nil
+        timeString = pick?.time.stringValue
+        timeAt = pick?.at
     }
 
     private func create(overwrite: Bool) {

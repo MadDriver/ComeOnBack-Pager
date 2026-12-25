@@ -28,6 +28,8 @@ struct ClockView: View {
     var showHourHand = false
     var onMinuteSelected: (Int?) -> Void = {_ in }
     var now: () -> Date = Date.init
+    /// Whose minutes these are: zones can be 15, 30 or 45 minutes apart.
+    var clock = FacilityClock()
     
     var body: some View {
         GeometryReader { proxy in
@@ -91,12 +93,10 @@ struct ClockView: View {
     }
     
     func updateCurrentTime() {
-        let calendar  = Calendar.current
         let date = now()
-        let sec = calendar.component(.second, from: date)
-        let min = calendar.component(.minute, from: date)
-        let hour = calendar.component(.hour, from: date)
-        self.currentTime = TimeClock(sec: sec, min: min, hour: hour)
+        let time = clock.time(at: date)
+        let sec = Calendar.current.component(.second, from: date)
+        self.currentTime = TimeClock(sec: sec, min: time.minutes, hour: time.hours)
     }
     
     func showNumber(minute: Int) -> Bool {

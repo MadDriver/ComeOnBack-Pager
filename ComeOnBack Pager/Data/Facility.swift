@@ -14,6 +14,8 @@ struct Facility {
     var name: String
     var lat: Double?
     var lon: Double?
+    /// Recall times are on it, and the times sent are made with it.
+    var clock: FacilityClock
     var areas: [Area]
     /// Parsed for R1; the board consumes these in R2 (canned messages / teams /
     /// planned positions).
@@ -23,7 +25,7 @@ struct Facility {
 
 extension Facility: Decodable {
     enum CodingKeys: String, CodingKey {
-        case name, lat, lon, areas, trainingTeams, plannedPositions
+        case name, lat, lon, timeZone, areas, trainingTeams, plannedPositions
     }
 
     init(from decoder: Decoder) throws {
@@ -31,6 +33,7 @@ extension Facility: Decodable {
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         lat = try? c.decode(Double.self, forKey: .lat)
         lon = try? c.decode(Double.self, forKey: .lon)
+        clock = FacilityClock(zone: try? c.decode(String.self, forKey: .timeZone))
         areas = (try? c.decode(LossyArray<Area>.self, forKey: .areas))?.elements ?? []
         trainingTeams = (try? c.decode(LossyArray<TrainingTeam>.self, forKey: .trainingTeams))?.elements ?? []
         plannedPositions = (try? c.decode(LossyArray<PlannedPosition>.self, forKey: .plannedPositions))?.elements ?? []
