@@ -88,6 +88,7 @@ final class LiveServerTests: XCTestCase {
         try await Task.sleep(for: .seconds(30))
         try await secondConsolePages("Q2", "SOON", for: "I2")
         app.activate()
+        try await Task.sleep(for: .seconds(1.5)) // The board comes in and moves the form, which then takes no taps for a moment.
         app.buttons["Page"].tap()
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nothing was sent. Q2 has since been paged'"))
@@ -152,6 +153,7 @@ final class LiveServerTests: XCTestCase {
         try await Task.sleep(for: .seconds(60))
         XCTAssertEqual(app.state, .runningBackgroundSuspended)
         app.activate()
+        try await Task.sleep(for: .seconds(1.5)) // The board comes in and moves the form, which then takes no taps for a moment.
         app.buttons["Page"].tap()
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Nothing was sent. Q4 has since been paged'"))
