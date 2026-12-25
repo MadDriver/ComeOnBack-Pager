@@ -23,6 +23,8 @@ final class RefusedLoginTests: XCTestCase {
     private var viewModel: PagingViewModel!
     /// How long the network has taken so far.
     private var delay: Counter!
+    /// Half an hour from now, whenever the tests run: a time already past is not sent again.
+    private var pagedTime = ""
 
     override func setUp() async throws {
         server = StubServer()
@@ -38,11 +40,12 @@ final class RefusedLoginTests: XCTestCase {
         )
         viewModel = PagingViewModel(api: client)
         await viewModel.refresh()
+        pagedTime = viewModel.clock.time(at: Date().addingTimeInterval(30 * 60)).stringValue
     }
 
     private func pageCD() async -> Bool {
         let person = viewModel.getController(withInitials: "CD")!
-        return await viewModel.perform(.page(.controller(person), BeBack(timeString: "10:10", forPosition: "LC1")))
+        return await viewModel.perform(.page(.controller(person), BeBack(timeString: pagedTime, forPosition: "LC1")))
     }
 
     func testARefusedPageIsSentAgainWithARenewedLogin() async {
@@ -53,7 +56,7 @@ final class RefusedLoginTests: XCTestCase {
         XCTAssertTrue(sent)
         XCTAssertEqual(server.writes.map(\.token), [old, new])
         XCTAssertEqual(server.writes.map(\.line), Array(repeating: "POST controllers/CD/beback", count: 2))
-        XCTAssertEqual(server.writes.map(\.body), Array(repeating: ["time": "10:10", "forPosition": "LC1"], count: 2))
+        XCTAssertEqual(server.writes.map(\.body), Array(repeating: ["time": pagedTime, "forPosition": "LC1"], count: 2))
         XCTAssertEqual(signIn.used, ["R1"])
         XCTAssertEqual(try store.load(), StoredTokens(accessToken: new, refreshToken: "R2"))
         XCTAssertEqual(signedOut.count, 0)
