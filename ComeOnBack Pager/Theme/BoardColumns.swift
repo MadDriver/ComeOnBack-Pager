@@ -36,8 +36,13 @@ extension View {
 
     /// The controller column's frame, shared by the header and every row type.
     func controllerColumn() -> some View {
-        frame(minWidth: BoardColumns.controllerMin, maxWidth: BoardColumns.controllerMax,
-              alignment: .leading)
+        modifier(ControllerColumn())
+    }
+
+    /// For the marks of a row: they grow with the text up to here, and no further, because
+    /// a picture does not shrink to fit its column as text does.
+    func markSize() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     /// Lays a board row out as a card inside a plain `List`: no separator, the neutral
@@ -53,6 +58,17 @@ extension View {
                     .padding(.horizontal, Spacing.sm)
                     .padding(.vertical, BoardColumns.rowGap)
             )
+    }
+}
+
+private struct ControllerColumn: ViewModifier {
+    @Environment(\.boardScale) private var scale
+
+    func body(content: Content) -> some View {
+        content.frame(
+            minWidth: BoardColumns.controllerMin * scale, maxWidth: BoardColumns.controllerMax * scale,
+            alignment: .leading
+        )
     }
 }
 
@@ -79,16 +95,18 @@ struct BoardSectionTitle: View {
 
 /// The column header shown once above the AVAILABLE list.
 struct BoardColumnHeader: View {
+    @Environment(\.boardScale) private var scale
+
     var body: some View {
         HStack(spacing: BoardColumns.spacing) {
             // Height pinned: a bare `Color` is vertically flexible and would stretch this
             // header to fill the column, pushing the list to the bottom of the screen.
-            Color.clear.frame(width: BoardColumns.action, height: 1)
+            Color.clear.frame(width: BoardColumns.action * scale, height: 1)
             SectionHeader("Controller").controllerColumn()
-            SectionHeader("Be-back").frame(width: BoardColumns.time)
-            SectionHeader("Pos").frame(width: BoardColumns.position)
-            SectionHeader("Plan").frame(width: BoardColumns.plan, alignment: .leading)
-            SectionHeader("Ack").frame(width: BoardColumns.status)
+            SectionHeader("Be-back").frame(width: BoardColumns.time * scale)
+            SectionHeader("Pos").frame(width: BoardColumns.position * scale)
+            SectionHeader("Plan").frame(width: BoardColumns.plan * scale, alignment: .leading)
+            SectionHeader("Ack").frame(width: BoardColumns.status * scale)
             Spacer(minLength: 0)
         }
         .shrinksToFit()
@@ -110,10 +128,9 @@ struct ControllerLabel: View {
             HStack(spacing: Spacing.xs) {
                 Text(initials)
                     .font(.title3.weight(.bold))
-                if !hasApp {
-                    Image(systemName: "iphone.slash")
-                        .font(.footnote.weight(.semibold))
-                }
+                    // The crossed phone gives way, not the initials.
+                    .layoutPriority(1)
+                if !hasApp { NoAppMark() }
             }
             if let name, !name.isEmpty {
                 Text(name)
@@ -124,13 +141,25 @@ struct ControllerLabel: View {
             }
         }
         .shrinksToFit()
+        // Three lines of text are as high as a row.
+        .padding(.vertical, Spacing.xs)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([initials, name, hasApp ? nil : "no app"].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
-/// A team as "WM instructs HD". The word gives way first, so the initials stay readable in a
-/// narrow column or at a large text size.
+/// Beside the initials of whoever has no app.
+struct NoAppMark: View {
+    var body: some View {
+        Image(systemName: "iphone.slash")
+            .font(.footnote.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .accessibilityLabel("no app")
+    }
+}
+
+/// A team as "WM instructs HD", with a crossed phone after whoever has no app. The word
+/// gives way first, so the initials stay readable in a narrow column or at a large text size.
 struct TeamLabel: View {
     let unit: TeamUnit
 
@@ -140,14 +169,23 @@ struct TeamLabel: View {
             names(joinedBy: " + ")
         }
         .shrinksToFit()
-        .accessibilityLabel("\(unit.ojti.initials) instructs \(unit.trainee.initials)")
+        .accessibilityLabel(spoken)
+    }
+
+    private var spoken: String {
+        func name(_ member: Controller) -> String { member.initials + (member.registered ? "" : ", no app,") }
+        return "\(name(unit.ojti)) instructs \(name(unit.trainee))"
     }
 
     // One Text, so it shrinks as a whole instead of squeezing one of its parts.
     private func names(joinedBy word: String) -> Text {
-        Text(unit.ojti.initials).font(.title3.weight(.bold))
-            + Text(word).font(.subheadline).foregroundColor(.quiet)
-            + Text(unit.trainee.initials).font(.title3.weight(.bold))
+        member(unit.ojti) + Text(word).font(.subheadline).foregroundColor(.quiet) + member(unit.trainee)
+    }
+
+    private func member(_ controller: Controller) -> Text {
+        let initials = Text(controller.initials).font(.title3.weight(.bold))
+        guard !controller.registered else { return initials }
+        return initials + Text(" ") + Text(Image(systemName: "iphone.slash")).font(.footnote.weight(.semibold))
     }
 }
 
@@ -161,18 +199,22 @@ struct PlanBadge: View {
             if textSize.isAccessibilitySize {
                 // No room for the word: the calendar says "plan".
                 VStack(spacing: 0) {
-                    Image(systemName: "calendar")
+                    Image(systemName: "calendar").markSize()
                     Text(position)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Plan \(position)")
             } else {
-                Label("Plan \(position)", systemImage: "calendar")
+                // Not a Label: in a list row that sets the words far from the picture.
+                HStack(spacing: Spacing.xs) {
+                    Image(systemName: "calendar")
+                    Text("Plan \(position)")
+                }
             }
         }
         .font(.caption.weight(.semibold))
         .foregroundColor(.quiet)
         .shrinksToFit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Plan \(position)")
     }
 }
 
@@ -185,18 +227,9 @@ struct AckMark: View {
     var body: some View {
         Image(systemName: acknowledgement == .all ? "checkmark" : "square")
             .font(.title3.weight(.bold))
+            .markSize()
             .foregroundColor(acknowledgement == .all ? .ackGreen : .pendingOrange)
             .accessibilityLabel(acknowledgement.spoken)
-    }
-}
-
-extension Acknowledgement {
-    var spoken: String {
-        switch self {
-        case .nothing: return "Not acknowledged"
-        case .timeOnly: return "Time acknowledged, position new and not acknowledged"
-        case .all: return "Acknowledged"
-        }
     }
 }
 
@@ -228,5 +261,50 @@ struct PagePositionLabel: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
         }
+    }
+}
+
+/// The console's own acknowledgement for someone without the app, once they were reached by
+/// phone: a phone in a box until then, the size of the other marks.
+struct ReachedByPhoneButton: View {
+    @EnvironmentObject var pagingVM: PagingViewModel
+    @Environment(\.boardScale) private var scale
+    let controller: Controller
+    /// Under the phone, where the row does not say whom to call: a team's.
+    var names = false
+
+    private var action: ConsoleAction { .acknowledge(controller) }
+
+    var body: some View {
+        let acknowledging = pagingVM.isRunning(action)
+        // A real Button: an `.onTapGesture` here lost the tap to the row's NavigationLink.
+        Button {
+            Task { await pagingVM.perform(action) }
+        } label: {
+            VStack(spacing: 1) {
+                if acknowledging {
+                    ProgressView()
+                } else {
+                    Image(systemName: "phone.fill")
+                        .font(.footnote.weight(.semibold))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .frame(width: 32, height: 32)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.chip)
+                                .strokeBorder(Color.pendingOrange, lineWidth: 2)
+                        )
+                        .foregroundColor(.pendingOrange)
+                }
+                if names {
+                    Text(controller.initials).font(.caption2.weight(.bold)).shrinksToFit()
+                }
+            }
+            .frame(width: BoardColumns.status * scale)
+            .frame(minHeight: BoardColumns.rowHeight * scale)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(acknowledging)
+        .accessibilityLabel("Not acknowledged. Acknowledge for \(controller.initials), reached by phone")
     }
 }

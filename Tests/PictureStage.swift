@@ -67,6 +67,16 @@ final class PictureStage {
         test.add(attachment)
     }
 
+    /// The picture's words, and its buttons by the words on them.
+    func buttons() async throws -> PictureButtons {
+        let picture = try await picture()
+        let image = try XCTUnwrap(picture.cgImage)
+        return try PictureButtons(image, size: window?.bounds.size ?? .zero)
+    }
+
+    /// Whatever is shown over the screen: a form, or a question.
+    var presented: UIViewController? { window?.rootViewController?.presentedViewController }
+
     func close() {
         window?.isHidden = true
         window = nil
@@ -77,18 +87,5 @@ final class PictureStage {
         return UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
-    }
-}
-
-/// A clock a test can move.
-final class MovableClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var date: Date
-
-    init(_ date: Date) { self.date = date }
-
-    var now: Date {
-        get { lock.withLock { date } }
-        set { lock.withLock { date = newValue } }
     }
 }

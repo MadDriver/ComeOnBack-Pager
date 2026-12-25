@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct OnPositionCellView: View {
+    @Environment(\.boardScale) private var scale
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var controller: Controller
@@ -37,13 +38,14 @@ struct OnPositionCellView: View {
                         .progressViewStyle(CircularProgressViewStyle(tint: Color.accentColor))
                 } else {
                     Image(systemName: "arrowshape.right")
+                        .markSize()
                         .foregroundStyle(Color.quiet)
                 }
             }
-            .frame(width: BoardColumns.status)
+            .frame(width: BoardColumns.status * scale)
         }
         .padding(.leading, Spacing.md)
-        .frame(minHeight: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight * scale)
         .contentShape(Rectangle()) // the whole row is the move-off target
         .onTapGesture {
             Task { await pagingVM.perform(moveAction) }

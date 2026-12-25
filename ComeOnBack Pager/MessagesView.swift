@@ -170,7 +170,7 @@ struct MessagesView: View {
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 56)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.main)
             .controlSize(.large)
             .disabled(sending || selectedMessage == nil || pickedCount == 0)
         }
@@ -192,7 +192,7 @@ struct MessagesView: View {
                 }
             }
             Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.main)
                 .controlSize(.large)
                 .padding()
         }

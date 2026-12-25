@@ -54,3 +54,33 @@ struct PlanPrompt: Identifiable, Equatable {
 
     var id: Int { plan.id }
 }
+
+extension ActionFailure {
+    /// The reason, then what the person should do about it now.
+    func explanation(_ advice: FailureAdvice) -> String {
+        switch advice {
+        case .retry where outcomeUnknown:
+            return reason + (boardFetchedSince
+                ? " The board still shows \(action.subject) as before."
+                : " The board has not refreshed since.")
+        case .retry:
+            return reason
+        case .timePassed(let time):
+            return "\(reason) \(time) has passed: check \(action.subject) before doing anything more."
+        case .boardChanged:
+            if let change { return "\(reason) \(change). Check before doing anything more." }
+            return "\(reason) The board has changed since: check \(action.subject) before doing anything more."
+        case .mayBeUndone:
+            if case .page = action {
+                return "\(reason) If the first try went through, it may have been cancelled since. "
+                    + "Ask \(action.subject). If it's still needed, page again."
+            }
+            return "\(reason) If the first try went through, it may have been undone since. "
+                + "Check \(action.subject). If it's still needed, do it again."
+        case .useMessages:
+            return reason + (outcomeUnknown
+                ? " Check with \(action.subject) before sending it again from Messages."
+                : " Send it again from Messages.")
+        }
+    }
+}

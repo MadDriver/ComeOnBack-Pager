@@ -44,8 +44,8 @@ extension Color {
     /// Opacity of a semantic color used as a background (role chips, banners).
     static let roleTint = 0.18
     /// Text/icons that sit on the accent fill. White in light mode, dark ink in dark mode
-    /// (bright accents in dark mode take dark text) — keeps selected chips legible in both
-    /// schemes. System `.borderedProminent` buttons manage their own tint and don't use this.
+    /// (bright accents in dark mode take dark text) — keeps selected chips and the main
+    /// buttons legible in both schemes.
     static let onAccent = Color("AccentContent")
 
     init(light: UInt32, dark: UInt32) {
@@ -72,5 +72,68 @@ struct SectionHeader: View {
             .font(.subheadline.weight(.semibold))
             .tracking(0.8)
             .foregroundStyle(Color.quiet)
+    }
+}
+
+/// A screen's one main button: Page, Sign in, Enroll. The system's prominent style puts
+/// white text on the accent, which in dark mode is far too pale to read.
+struct MainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(label: configuration.label, isPressed: configuration.isPressed)
+    }
+
+    private struct Face<Label: View>: View {
+        let label: Label
+        let isPressed: Bool
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.controlSize) private var controlSize
+
+        var body: some View {
+            let large = controlSize == .large
+            label
+                .padding(.horizontal, large ? 20 : 12)
+                .padding(.vertical, large ? 14 : 7)
+                .foregroundStyle(isEnabled ? Color.onAccent : Color.quiet)
+                .background(
+                    isEnabled ? Color.accentColor : Color.tileFill,
+                    in: RoundedRectangle(cornerRadius: large ? Radius.card : Radius.chip, style: .continuous)
+                )
+                .opacity(isPressed ? 0.6 : 1)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+extension ButtonStyle where Self == MainButtonStyle {
+    static var main: MainButtonStyle { MainButtonStyle() }
+}
+
+/// One step larger on the 13 inch iPad: the same board, read from further away.
+enum BoardSize {
+    /// Wider than any 11 inch iPad in landscape.
+    static let wideFrom: CGFloat = 1300
+    static let wideScale: CGFloat = 1.25
+
+    static func scale(forWidth width: CGFloat) -> CGFloat { width >= wideFrom ? wideScale : 1 }
+
+    /// Two text sizes up, which is about the same step. Sizes chosen for accessibility
+    /// are left as the person set them.
+    static func textSize(_ size: DynamicTypeSize, forWidth width: CGFloat) -> DynamicTypeSize {
+        guard width >= wideFrom, !size.isAccessibilitySize else { return size }
+        let all = DynamicTypeSize.allCases
+        guard let index = all.firstIndex(of: size) else { return size }
+        return min(all[min(index + 2, all.count - 1)], .xxxLarge)
+    }
+}
+
+private struct BoardScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    /// What the board's fixed column widths and row height are multiplied by.
+    var boardScale: CGFloat {
+        get { self[BoardScaleKey.self] }
+        set { self[BoardScaleKey.self] = newValue }
     }
 }

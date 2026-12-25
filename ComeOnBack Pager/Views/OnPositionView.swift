@@ -49,6 +49,7 @@ struct OnPositionView: View {
 /// position under it, and the move-off affordance trailing — the same shape as a lone
 /// controller's row.
 struct OnPositionTeamCellView: View {
+    @Environment(\.boardScale) private var scale
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var unit: TeamUnit
@@ -71,7 +72,7 @@ struct OnPositionTeamCellView: View {
             .shrinksToFit()
         }
         .padding(.leading, Spacing.md)
-        .frame(minHeight: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight * scale)
     }
 }
 

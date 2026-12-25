@@ -144,7 +144,7 @@ struct FormButtons: View {
         Button(action: action) {
             Text(title).font(.headline).frame(minWidth: 200, minHeight: 44)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.main)
         .controlSize(.large)
         .disabled(disabled)
     }

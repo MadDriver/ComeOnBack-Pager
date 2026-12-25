@@ -145,6 +145,9 @@ final class ScreenPictureTests: XCTestCase {
         let hole = try XCTUnwrap(viewModel.plannedPositions.first { $0.controllerInitials == nil })
         let assign = NavigationStack { AssignPlanView(plan: hole) }.environmentObject(viewModel)
         try await keep(assign, "plan-assign")
+        try await keep(
+            NavigationStack { AssignPlanView(plan: hole, picked: "YZ") }.environmentObject(viewModel), "plan-assign-no-app"
+        )
         try stage.show(assign, text: .accessibility5)
         try await stage.keep("plan-assign-dark-1024-largest-text")
     }
@@ -285,8 +288,8 @@ enum Invented {
     ]
 
     /// 8 positions, 15 people signed in: one page late and unanswered, one acknowledged, one
-    /// with a new position after the time was acknowledged, one person without the app, a
-    /// team paged and a team on position, a plan nobody is assigned to.
+    /// with a new position after the time was acknowledged, people without the app, a team
+    /// paged whose trainee has none, a team on position, a plan nobody is assigned to.
     static func main(at now: Date) -> StubResponse {
         func p(
             _ initials: String, _ name: String, _ status: String, _ minutes: Int, page: String? = nil,
@@ -312,7 +315,7 @@ enum Invented {
                     p("IJ", "Ines Jarrow", "PAGED_BACK", 41, page: "10:20", for: "DR2", acknowledged: .time),
                     p("QU", "Quill Underhay", "PAGED_BACK", 38, page: "ASAP", for: "FD", app: false),
                     p("WM", "Wren Marlow", "PAGED_BACK", 33, page: "10:20", for: "LC1"),
-                    p("HD", "Hale Dunmore", "PAGED_BACK", 33, page: "10:20", for: "LC1"),
+                    p("HD", "Hale Dunmore", "PAGED_BACK", 33, page: "10:20", for: "LC1", app: false),
                     p("CD", "Cass Dorran", "AVAILABLE", 20),
                     p("YZ", "Yael Zeller", "AVAILABLE", 6, app: false),
                 ] + offDuty.map { person($0.0, $0.1, "NOT_SIGNED_IN", at: now) }

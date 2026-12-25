@@ -155,7 +155,7 @@ struct PlanView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.main)
                 .controlSize(.large)
                 .disabled(!isSubmittable)
             }
@@ -184,7 +184,7 @@ struct PlanView: View {
                 Button { create(overwrite: true) } label: {
                     Text("Replace the plan").font(.headline).frame(minWidth: 200, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.main)
                 .disabled(working)
             }
             .controlSize(.large)

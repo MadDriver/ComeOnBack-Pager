@@ -54,7 +54,7 @@ struct PairTeamView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 56)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.main)
                         .controlSize(.large)
                         .disabled(pairing || pairAction == nil)
                         .padding(.horizontal)
@@ -74,7 +74,7 @@ struct PairTeamView: View {
                                         .frame(minHeight: 44)
                                 }
                                 .buttonStyle(.bordered)
-                                .tint(.quiet)
+                                .tint(.primary)
                                 .disabled(pagingVM.isRunning(.splitTeam(unit)))
                                 .accessibilityLabel("Split \(unit.ojti.initials) and \(unit.trainee.initials)")
                             }

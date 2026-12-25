@@ -11,6 +11,7 @@
 import SwiftUI
 
 struct TeamCellView: View {
+    @Environment(\.boardScale) private var scale
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var unit: TeamUnit
@@ -19,7 +20,7 @@ struct TeamCellView: View {
 
     var body: some View {
         HStack(spacing: BoardColumns.spacing) {
-            Color.clear.frame(width: BoardColumns.action, height: 1)
+            Color.clear.frame(width: BoardColumns.action * scale, height: 1)
 
             TeamLabel(unit: unit)
                 .controllerColumn()
@@ -30,41 +31,46 @@ struct TeamCellView: View {
                                     acknowledgedAlone: unit.acknowledgement == .timeOnly)
                 }
             }
-            .frame(width: BoardColumns.time)
+            .frame(width: BoardColumns.time * scale)
 
             ZStack {
                 if let beBack = unit.beBack {
                     PagePositionLabel(position: beBack.forPosition, isNew: unit.acknowledgement == .timeOnly)
                 }
             }
-            .frame(width: BoardColumns.position)
+            .frame(width: BoardColumns.position * scale)
 
             ZStack {
                 if let plan { PlanBadge(position: plan.position) }
             }
-            .frame(width: BoardColumns.plan, alignment: .leading)
+            .frame(width: BoardColumns.plan * scale, alignment: .leading)
 
             ZStack {
                 if unit.beBack != nil {
-                    VStack(spacing: 0) {
-                        AckMark(acknowledgement: unit.acknowledgement)
-                        // One of the two has acknowledged: the team still waits for the other.
-                        if unit.onlyAcknowledgedBy != nil {
-                            Text("1 of 2").font(.caption2.weight(.semibold)).foregroundColor(.quiet)
+                    if let toCall = unit.stillToCall.first {
+                        // The page reaches this one only by phone; the button marks them reached.
+                        ReachedByPhoneButton(controller: toCall, names: true)
+                    } else {
+                        VStack(spacing: 0) {
+                            AckMark(acknowledgement: unit.acknowledgement)
+                            // One of the two has acknowledged: the team still waits for the other.
+                            if unit.onlyAcknowledgedBy != nil {
+                                Text("1 of 2").font(.caption2.weight(.semibold)).foregroundColor(.quiet)
+                            }
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(
+                            unit.onlyAcknowledgedBy.map { "Acknowledged by \($0) only" } ?? unit.acknowledgement.spoken
+                        )
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(
-                        unit.onlyAcknowledgedBy.map { "Acknowledged by \($0) only" } ?? unit.acknowledgement.spoken
-                    )
                 }
             }
-            .frame(width: BoardColumns.status)
+            .frame(width: BoardColumns.status * scale)
 
             Spacer(minLength: 0)
         }
         .shrinksToFit()
-        .frame(minHeight: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight * scale)
     }
 }
 

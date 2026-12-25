@@ -12,9 +12,16 @@ import SwiftUI
 
 struct AssignPlanView: View {
     @Environment(\.dismiss) var dismiss
+    @Environment(\.formClosed) private var formClosed
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var plan: PlannedPosition
+
+    /// `picked` opens with these initials chosen.
+    init(plan: PlannedPosition, picked: String? = nil) {
+        self.plan = plan
+        _pickedController = State(initialValue: picked)
+    }
 
     @State private var pickedController: String?
     @State private var pickedTeam: Int?
@@ -55,14 +62,20 @@ struct AssignPlanView: View {
 
                 if !pagingVM.teamUnits.isEmpty {
                     SectionHeader("Teams")
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: Spacing.md) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220))], spacing: Spacing.md) {
                         ForEach(pagingVM.teamUnits) { unit in
                             Button {
                                 pickedTeam = (pickedTeam == unit.team.id) ? nil : unit.team.id
                                 pickedController = nil
                             } label: {
-                                SelectableChip(label: unit.label, selected: pickedTeam == unit.team.id)
-                                    .accessibilityLabel("\(unit.ojti.initials) instructs \(unit.trainee.initials)")
+                                SelectableChip(
+                                    label: unit.phrase,
+                                    detail: unit.withoutApp.isEmpty
+                                        ? nil : "No app: \(unit.withoutApp.map(\.initials).joined(separator: ", "))",
+                                    selected: pickedTeam == unit.team.id
+                                )
+                                .accessibilityLabel(unit.phrase + (unit.withoutApp.isEmpty
+                                    ? "" : ", no app: \(unit.withoutApp.map(\.initials).joined(separator: ", "))"))
                             }
                             .buttonStyle(.plain)
                         }
@@ -77,7 +90,11 @@ struct AssignPlanView: View {
                             pickedController = selected ? nil : controller.initials
                             pickedTeam = nil
                         } label: {
-                            SelectableChip(label: controller.initials, selected: selected)
+                            SelectableChip(
+                                label: controller.initials, icon: controller.registered ? nil : "iphone.slash",
+                                selected: selected
+                            )
+                            .accessibilityLabel(controller.initials + (controller.registered ? "" : ", no app"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -90,27 +107,35 @@ struct AssignPlanView: View {
                             .frame(minHeight: 56).padding(.horizontal)
                     }
                     .buttonStyle(.bordered)
-                    .tint(.quiet)
+                    .tint(.primary)
                     .controlSize(.large)
                     .disabled(working)
 
                     Button(action: assign) {
                         HStack {
                             if working { ProgressView() }
-                            Text(assignee.map { "Assign and page \($0.label)" } ?? "Assign and page")
+                            Text(assignee.map { "Assign and page \($0.phrase)" } ?? "Assign and page")
                         }
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 56)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.main)
                     .controlSize(.large)
                     .disabled(!canAssign)
                 }
                 .padding(.top, Spacing.sm)
+
+                // The page reaches them only if somebody calls.
+                if let withoutApp = assignee?.withoutApp, !withoutApp.isEmpty {
+                    Label("No app, call \(withoutApp.joined(separator: " and ")).", systemImage: "iphone.slash")
+                        .font(.callout.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
             }
             .padding()
         }
         .onAppear { openedOn = openedOn ?? pagingVM.facility }
+        .onDisappear(perform: formClosed)
         // Assign and cancel share an id, so this covers both.
         .actionBanners(ownActions: [.cancelPlan(plan)]) { dismiss() }
         .navigationTitle("Fill \(plan.position) \(when)")

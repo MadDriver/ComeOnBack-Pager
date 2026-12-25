@@ -38,7 +38,7 @@ struct EnrollmentScreen: View {
                         .frame(maxWidth: 320, minHeight: 56)
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.main)
             .disabled(sessionStore.isLoggingIn)
 
             Text("Ask a facility admin for an enrollment code, then enter it on the sign-in page.")

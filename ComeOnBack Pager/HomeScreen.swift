@@ -28,18 +28,30 @@ struct HomeScreen: View {
     @State private var planViewIsActive = false
     @State private var changeTheme = false
     @State private var screenBrightness = 1.0
-    @State private var askingToSignOutThisIPad = false
+    @State private var askingToSignOutThisIPad: Bool
     @State private var bannersHeight = 0
+    /// Counts the forms that have gone from over the board.
+    @State private var formsClosed = 0
+    @Environment(\.dynamicTypeSize) private var textSize
 
-    init(api: APIClient, now: @escaping () -> Date = Date.init) {
+    /// `askingToSignOut` opens with the question a tap on "Sign this iPad out…" raises.
+    init(api: APIClient, now: @escaping () -> Date = Date.init, askingToSignOut: Bool = false) {
         _pagingVM = StateObject(wrappedValue: PagingViewModel(api: api, now: now))
+        _askingToSignOutThisIPad = State(initialValue: askingToSignOut)
     }
 
-    /// Whatever can put the board back under a finger that was aimed at something else.
-    private var coversShown: [Bool] {
-        [signInViewIsActive, signOutViewIsActive, messagesViewIsActive, pairTeamViewIsActive, planViewIsActive,
-         changeTheme, askingToSignOutThisIPad]
+    /// Whatever says where the rows are and when they came back into reach: one tap on a row
+    /// takes someone off position, so a tap aimed at something that was there a moment ago
+    /// must not count. The banners' height, because they push the rows down. The order of
+    /// the rows, because a refresh can put another row under the finger. The forms, when
+    /// they begin to close and again when they are gone.
+    private var underAFinger: [String] {
+        let covers = [signInViewIsActive, signOutViewIsActive, messagesViewIsActive, pairTeamViewIsActive,
+                      planViewIsActive, changeTheme, askingToSignOutThisIPad]
+        return ["\(bannersHeight)", "\(formsClosed)"] + covers.map { $0 ? "open" : "closed" } + pagingVM.boardOrder
     }
+
+    private func formClosed() { formsClosed += 1 }
 
     var body: some View {
         NavigationStack {
@@ -60,34 +72,36 @@ struct HomeScreen: View {
                             AvailableView()
                                 .frame(maxWidth: .infinity)
                         } // HStack
+                        // The 13 inch iPad shows the same board one step larger.
+                        .environment(\.boardScale, BoardSize.scale(forWidth: geometry.size.width))
+                        .dynamicTypeSize(BoardSize.textSize(textSize, forWidth: geometry.size.width))
                     } // GeoReader
-                    // One tap on a row moves someone off position, so the rows wait half a
-                    // second after a banner has moved them or a form above them has closed.
-                    .ignoresEarlyTaps(restartingOn: [bannersHeight] + coversShown.map { $0 ? 1 : 0 })
+                    .ignoresEarlyTaps(restartingOn: underAFinger)
                 }
             } // VStack
             .toolbar(.hidden, for: .navigationBar)
         } // NavStack
         .preferredColorScheme(userTheme.colorScheme)
-        .fullScreenCover(isPresented: $signInViewIsActive) {
+        .fullScreenCover(isPresented: $signInViewIsActive, onDismiss: formClosed) {
             SignInScreen()
         }
-        .fullScreenCover(isPresented: $signOutViewIsActive) {
+        .fullScreenCover(isPresented: $signOutViewIsActive, onDismiss: formClosed) {
             SignOutScreen()
         }
-        .fullScreenCover(isPresented: $messagesViewIsActive) {
+        .fullScreenCover(isPresented: $messagesViewIsActive, onDismiss: formClosed) {
             MessagesView()
         }
-        .fullScreenCover(isPresented: $pairTeamViewIsActive) {
+        .fullScreenCover(isPresented: $pairTeamViewIsActive, onDismiss: formClosed) {
             PairTeamView()
         }
-        .fullScreenCover(isPresented: $planViewIsActive) {
+        .fullScreenCover(isPresented: $planViewIsActive, onDismiss: formClosed) {
             PlanView()
         }
-        .sheet(isPresented: $changeTheme) {
+        .sheet(isPresented: $changeTheme, onDismiss: formClosed) {
             ThemeChangerScreen(screenBrightness: $screenBrightness)
                 .presentationDetents([.medium, .large])
         }
+        .environment(\.formClosed, formClosed)
         .environmentObject(pagingVM)
         .environmentObject(displaySettings)
         .task {
@@ -154,7 +168,7 @@ struct HomeScreen: View {
             Button { signInViewIsActive = true } label: {
                 Label("Sign in", systemImage: "person.badge.plus")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.main)
 
             Menu {
                 Button { changeTheme = true } label: {

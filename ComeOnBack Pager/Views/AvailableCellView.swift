@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AvailableCellView: View {
+    @Environment(\.boardScale) private var scale
     @EnvironmentObject var pagingVM: PagingViewModel
 
     var controller: Controller
@@ -8,12 +9,11 @@ struct AvailableCellView: View {
     var plan: PlannedPosition? = nil
 
     private var moveAction: ConsoleAction { .moveOnPosition(.controller(controller), position: nil) }
-    private var ackAction: ConsoleAction { .acknowledge(controller) }
 
     var body: some View {
         HStack(spacing: BoardColumns.spacing) {
             moveButton
-                .frame(width: BoardColumns.action)
+                .frame(width: BoardColumns.action * scale)
 
             ControllerLabel(initials: controller.initials, name: controller.name, hasApp: controller.registered)
                 .controllerColumn()
@@ -24,27 +24,27 @@ struct AvailableCellView: View {
                                     acknowledgedAlone: beBack.acknowledgement == .timeOnly)
                 }
             }
-            .frame(width: BoardColumns.time)
+            .frame(width: BoardColumns.time * scale)
 
             ZStack {
                 if let beBack = controller.beBack {
                     PagePositionLabel(position: beBack.forPosition, isNew: beBack.acknowledgement == .timeOnly)
                 }
             }
-            .frame(width: BoardColumns.position)
+            .frame(width: BoardColumns.position * scale)
 
             ZStack {
                 if let plan { PlanBadge(position: plan.position) }
             }
-            .frame(width: BoardColumns.plan, alignment: .leading)
+            .frame(width: BoardColumns.plan * scale, alignment: .leading)
 
             ZStack { statusColumn }
-                .frame(width: BoardColumns.status)
+                .frame(width: BoardColumns.status * scale)
 
             Spacer(minLength: 0)
         }
         .shrinksToFit()
-        .frame(minHeight: BoardColumns.rowHeight)
+        .frame(minHeight: BoardColumns.rowHeight * scale)
     }
 
     @ViewBuilder
@@ -56,7 +56,7 @@ struct AvailableCellView: View {
             if moving {
                 ProgressView().tint(.accentColor)
             } else {
-                Image(systemName: "arrowshape.left")
+                Image(systemName: "arrowshape.left").markSize()
             }
         }
         .buttonStyle(.plain)
@@ -72,34 +72,7 @@ struct AvailableCellView: View {
             if controller.registered || beBack.acknowledgement == .all {
                 AckMark(acknowledgement: beBack.acknowledgement)
             } else {
-                let acknowledging = pagingVM.isRunning(ackAction)
-                // A real Button, like `moveButton`: an `.onTapGesture` here lost the tap to
-                // the row's NavigationLink, so ack-by-phone never fired.
-                Button {
-                    Task { await pagingVM.perform(ackAction) }
-                } label: {
-                    Group {
-                        if acknowledging {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "phone.fill")
-                                .font(.footnote.weight(.semibold))
-                                .frame(width: 32, height: 32)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: Radius.chip)
-                                        .strokeBorder(Color.pendingOrange, lineWidth: 2)
-                                )
-                                .foregroundColor(.pendingOrange)
-                        }
-                    }
-                    .frame(width: BoardColumns.status, height: BoardColumns.rowHeight)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(acknowledging)
-                .accessibilityLabel(
-                    "\(beBack.acknowledgement.spoken). Acknowledge for \(controller.initials), reached by phone"
-                )
+                ReachedByPhoneButton(controller: controller)
             }
         }
     }

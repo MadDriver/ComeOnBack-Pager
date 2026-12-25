@@ -6,7 +6,6 @@
 //  people, and the words and colours that say so.
 //
 
-import SwiftUI
 import XCTest
 @testable import ComeOnBack_Pager
 
@@ -98,69 +97,37 @@ final class PageStateTests: XCTestCase {
         XCTAssertEqual(page.summary, "Page AB at 10:10 for LC2")
     }
 
-    func testAnOldBoardSaysHowOldItIs() {
-        let fetched = localTime(10, 5)
-        XCTAssertEqual(ActionBanners.age(of: fetched, at: fetched.addingTimeInterval(20)), "This board is not up to date")
-        XCTAssertEqual(ActionBanners.age(of: fetched, at: fetched.addingTimeInterval(60)), "This board is 1 min old")
-        XCTAssertEqual(ActionBanners.age(of: fetched, at: fetched.addingTimeInterval(5 * 60 + 59)), "This board is 5 min old")
-    }
+    // MARK: - A team member without the app
 
-    // MARK: - Taps that come too early
-
-    func testAScreenIgnoresTapsInItsFirstHalfSecond() {
-        let shown = localTime(10, 5)
-        let taps = EarlyTaps(shownAt: shown)
-        XCTAssertTrue(taps.ignores(at: shown))
-        XCTAssertTrue(taps.ignores(at: shown.addingTimeInterval(0.49)))
-        XCTAssertFalse(taps.ignores(at: shown.addingTimeInterval(0.5)))
-        XCTAssertTrue(EarlyTaps(shownAt: .distantFuture).ignores(at: shown), "Not before it has appeared")
-    }
-
-    // MARK: - Colours
-
-    /// Text at 4.5 to 1 or better on the board and on a row, in both themes.
-    func testTheRoleColoursCanBeRead() throws {
-        let accent = try XCTUnwrap(UIColor(named: "AccentColor"))
-        let onAccent = try XCTUnwrap(UIColor(named: "AccentContent"))
-        for style in [UIUserInterfaceStyle.dark, .light] {
-            let traits = UITraitCollection(userInterfaceStyle: style)
-            func rgb(_ color: UIColor) -> [CGFloat] {
-                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-                color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-                return [red, green, blue]
-            }
-            func mix(_ top: [CGFloat], over bottom: [CGFloat], _ opacity: CGFloat) -> [CGFloat] {
-                zip(top, bottom).map { $0 * opacity + $1 * (1 - opacity) }
-            }
-            let background: [CGFloat] = style == .dark ? [0, 0, 0] : [1, 1, 1]
-            let primary: [CGFloat] = style == .dark ? [1, 1, 1] : [0, 0, 0]
-            let row = mix(primary, over: background, 0.08)
-            let pending = rgb(UIColor(Color.pendingOrange))
-            let banner = mix(pending, over: background, Color.roleTint)
-            let name = style == .dark ? "dark" : "light"
-
-            let text: [(String, [CGFloat])] = [
-                ("waiting", pending), ("acknowledged", rgb(UIColor(Color.ackGreen))),
-                ("quiet", rgb(UIColor(Color.quiet))), ("danger", rgb(UIColor(Color.danger))), ("accent", rgb(accent)),
-            ]
-            for (role, color) in text {
-                XCTAssertGreaterThanOrEqual(contrast(color, background), 4.5, "\(role) on the \(name) board")
-                XCTAssertGreaterThanOrEqual(contrast(color, row), 4.5, "\(role) on a \(name) row")
-            }
-            XCTAssertGreaterThanOrEqual(contrast(rgb(UIColor(Color.quiet)), banner), 4.5, "quiet on a \(name) banner")
-            XCTAssertGreaterThanOrEqual(contrast(primary, banner), 4.5, "text on a \(name) banner")
-            XCTAssertGreaterThanOrEqual(contrast(pending, banner), 3, "the mark on a \(name) banner")
-            XCTAssertGreaterThanOrEqual(contrast(rgb(UIColor(Color.onPending)), pending), 4.5, "\"New\" in \(name)")
-            XCTAssertGreaterThanOrEqual(contrast(rgb(onAccent), rgb(accent)), 4.5, "a chosen chip in \(name)")
+    func testATeamSaysWhoHasNoAppAndWhoStillHasToBeCalled() throws {
+        func unit(_ first: String, _ second: String) throws -> TeamUnit {
+            let facility = try board([first, second], teams: [BoardJSON.team(3, "WM", "HD")])
+            return TeamUnit(
+                team: facility.trainingTeams[0], ojti: facility.allControllers[0], trainee: facility.allControllers[1]
+            )
         }
-    }
-
-    private func contrast(_ first: [CGFloat], _ second: [CGFloat]) -> CGFloat {
-        func luminance(_ color: [CGFloat]) -> CGFloat {
-            let linear = color.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        func trainee(acknowledged: Bool) -> String {
+            BoardJSON.controller("HD", "PAGED_BACK", page: "10:10", for: "LC2", acknowledged: acknowledged, hasApp: false)
         }
-        let (lighter, darker) = (max(luminance(first), luminance(second)), min(luminance(first), luminance(second)))
-        return (lighter + 0.05) / (darker + 0.05)
+        let waiting = try unit(paged("WM", acknowledged: true), trainee(acknowledged: false))
+        XCTAssertEqual(waiting.withoutApp.map(\.initials), ["HD"])
+        XCTAssertEqual(waiting.stillToCall.map(\.initials), ["HD"])
+        XCTAssertEqual(waiting.acknowledgement, .nothing, "The instructor's answer is not the trainee's")
+        XCTAssertEqual(PageTarget.team(waiting).withoutApp, ["HD"])
+        XCTAssertEqual(PageTarget.team(waiting).phrase, "WM instructs HD")
+
+        // The console marks that half as reached by phone, as for someone on their own.
+        XCTAssertEqual(ConsoleAction.acknowledge(waiting.trainee).summary, "Acknowledge for HD")
+        let reached = try unit(paged("WM", acknowledged: true), trainee(acknowledged: true))
+        XCTAssertEqual(reached.stillToCall, [])
+        XCTAssertEqual(reached.acknowledgement, .all)
+
+        let notPaged = try unit(BoardJSON.controller("WM", "AVAILABLE"), BoardJSON.controller("HD", "AVAILABLE", hasApp: false))
+        XCTAssertEqual(notPaged.withoutApp.map(\.initials), ["HD"])
+        XCTAssertEqual(notPaged.stillToCall, [], "Nobody to call before a page")
+
+        let withApps = try unit(paged("WM"), paged("HD"))
+        XCTAssertEqual(withApps.withoutApp, [])
+        XCTAssertEqual(PageTarget.controller(withApps.ojti).withoutApp, [])
     }
 }

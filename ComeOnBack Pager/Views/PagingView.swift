@@ -15,11 +15,6 @@ import SwiftUI
 import OSLog
 
 /// What a page acts on: one controller, or a training team (paged in lockstep).
-enum PageTarget: Hashable {
-    case controller(Controller)
-    case team(TeamUnit)
-}
-
 enum TimeASAPPicker: CaseIterable, Identifiable {
     case normal
     case asap
@@ -47,6 +42,7 @@ struct PagingView: View {
     private let logger = Logger(subsystem: Logger.subsystem, category: "PagingView")
 
     @Environment(\.dismiss) var dismiss
+    @Environment(\.formClosed) private var formClosed
     @EnvironmentObject var pagingVM: PagingViewModel
 
     // The current selected time/position
@@ -77,9 +73,10 @@ struct PagingView: View {
         }
     }
     private var isTeam: Bool { if case .team = target { return true }; return false }
-    /// A lone controller without the app is paged all the same, and has to be called.
-    private var registered: Bool { isTeam ? true : lead.registered }
-    private var label: String { target.label }
+    /// "AB", or "WM instructs HD" as on the board.
+    private var label: String { target.phrase }
+    /// Whoever of them has no app is paged all the same, and has to be called.
+    private var withoutApp: [String] { (pagingVM.facility?.current(target) ?? target).withoutApp }
 
     // Page and cancel share an id, as do move on and move off, so one of each covers both.
     private var pageInFlight: Bool { pagingVM.isRunning(.cancelPage(target)) }
@@ -117,6 +114,7 @@ struct PagingView: View {
         .frame(maxHeight: .infinity)
         .padding()
         .onAppear { openedOn = openedOn ?? pagingVM.facility }
+        .onDisappear(perform: formClosed)
         .actionBanners(ownActions: ownActions) { dismiss() }
         .navigationBarBackButtonHidden()
         .toolbar {
@@ -165,12 +163,11 @@ struct PagingView: View {
 
             pageButtons
 
-            if isTeam {
-                teamSecondaryActions
-            } else if !registered {
-                Label("No app, call \(label).", systemImage: "iphone.slash")
+            if !withoutApp.isEmpty {
+                Label("No app, call \(withoutApp.joined(separator: " and ")).", systemImage: "iphone.slash")
                     .font(.callout.weight(.semibold))
             }
+            if isTeam { teamSecondaryActions }
         } // VStack
         .onChange(of: timePicker) { _ in
             switch timePicker {
@@ -223,7 +220,7 @@ struct PagingView: View {
                 .frame(minHeight: 56)
         }
         .buttonStyle(.bordered)
-        .tint(.quiet)
+        .tint(.primary)
         .controlSize(.large)
         .disabled(pageInFlight || !isPaged)
         .opacity(isPaged ? 1 : 0)
@@ -239,7 +236,7 @@ struct PagingView: View {
             .font(.title3.bold())
             .frame(maxWidth: .infinity, minHeight: 56)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.main)
         .controlSize(.large)
         .disabled(!isSubmittable)
     }
@@ -264,7 +261,7 @@ struct PagingView: View {
                 Label("Split team", systemImage: "person.2.slash")
             }
             .buttonStyle(.bordered)
-            .tint(.quiet)
+            .tint(.primary)
             .controlSize(.large)
             .disabled(teamActionInFlight)
         }
@@ -289,7 +286,7 @@ struct PagingView: View {
                     .font(.title3.bold())
                     .frame(maxWidth: 400, minHeight: 64)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.main)
             .controlSize(.large)
             .disabled(teamActionInFlight)
             Button {
@@ -299,7 +296,7 @@ struct PagingView: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-            .tint(.quiet)
+            .tint(.primary)
             .controlSize(.large)
             .disabled(teamActionInFlight)
             .padding(.top, Spacing.xl)

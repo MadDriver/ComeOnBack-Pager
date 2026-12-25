@@ -23,6 +23,7 @@ struct TimeOnThisIPad: View {
 
 /// A time in the be-back column of a board row.
 struct RecallTimeLabel: View {
+    @Environment(\.boardScale) private var scale
     let time: String
     let at: Date?
     /// The time is acknowledged while the position is not, so the row as a whole still waits.
@@ -44,7 +45,7 @@ struct RecallTimeLabel: View {
             }
             TimeOnThisIPad(at: at)
                 // Wider than the column, or it would shrink: the gaps beside it are free.
-                .frame(width: BoardColumns.time + BoardColumns.spacing * 2)
+                .frame(width: BoardColumns.time * scale + BoardColumns.spacing * 2)
                 .padding(.horizontal, -BoardColumns.spacing)
         }
     }

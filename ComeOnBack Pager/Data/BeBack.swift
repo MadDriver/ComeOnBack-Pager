@@ -156,3 +156,13 @@ extension BeBack: Decodable {
         }
     }
 }
+
+extension Acknowledgement {
+    var spoken: String {
+        switch self {
+        case .nothing: return "Not acknowledged"
+        case .timeOnly: return "Time acknowledged, position new and not acknowledged"
+        case .all: return "Acknowledged"
+        }
+    }
+}
