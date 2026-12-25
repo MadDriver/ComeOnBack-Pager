@@ -23,7 +23,6 @@ struct TeamUnit: Identifiable, Hashable {
     let trainee: Controller
 
     var id: Int { team.id }
-    var label: String { "\(ojti.initials) + \(trainee.initials)" }
     /// The be-back the team was paged with (both members share it; read the OJTI's).
     var beBack: BeBack? { ojti.beBack }
     /// The team's board status (both members move in lockstep; read the OJTI's).

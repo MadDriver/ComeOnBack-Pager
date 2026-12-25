@@ -375,7 +375,7 @@ final class UncertainOutcomeTests: XCTestCase {
         await viewModel.perform(.pairTeam(ojti: people[0], trainee: people[1]))
         server.write = .ok
         await viewModel.perform(.pairTeam(ojti: people[2], trainee: people[3]))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: pair AB + CD"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: pair AB and CD"])
     }
 
     func testARefusalOfAnEarlierLoginLeavesTheEnrollmentAlone() async throws {

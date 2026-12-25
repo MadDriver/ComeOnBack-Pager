@@ -122,7 +122,7 @@ struct ActionBanners: View {
         return BannerStrip(
             color: .pendingOrange, icon: "calendar.badge.clock",
             title: "Is this the plan for \(plan)?",
-            detail: "\(prompt.target.label) was just paged for \(prompt.plan.position), and nobody is assigned "
+            detail: "\(prompt.target.names) \(prompt.target.members.count == 1 ? "was" : "were") just paged for \(prompt.plan.position), and nobody is assigned "
                 + "to the plan for \(plan).",
             buttonsBelow: true, shown: shown
         ) {
