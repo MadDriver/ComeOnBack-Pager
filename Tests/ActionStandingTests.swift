@@ -53,6 +53,17 @@ final class ActionStandingTests: XCTestCase {
               doneOn: try board([available]), changedOn: try board([pagedLater]))
     }
 
+    /// A server that begins to say when a page is due has not changed the page.
+    func testThePageIsTheSameOnceTheServerSaysWhenItIsDue() throws {
+        let asked = try board([paged])
+        let withDue = try board([
+            BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", dueAt: "2026-01-15T17:10:00Z", for: "LC2"),
+        ])
+        let ab = asked.allControllers[0]
+        XCTAssertEqual(ConsoleAction.cancelPage(.controller(ab)).standing(on: withDue), .unchanged)
+        XCTAssertEqual(ConsoleAction.acknowledge(ab).standing(on: withDue), .unchanged)
+    }
+
     func testAcknowledgeNeverHitsATimeNobodyWasTold() throws {
         let asked = try board([paged])
         let acknowledged = BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", for: "LC2", acknowledged: true)

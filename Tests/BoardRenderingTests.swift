@@ -75,7 +75,7 @@ final class BoardRenderingTests: XCTestCase {
         try await assertReadable(banners, "banners-accessibility1", at: .accessibility1, contains: ["Page failed: CD", "Retry"])
 
         let paging = NavigationStack { PagingView(target: .controller(cd)) }.environmentObject(viewModel)
-        try await assertReadable(paging, "paging-after-failure", at: .large, contains: ["Page failed: CD"])
+        try await assertReadable(paging, "paging-after-failure", at: .large, contains: ["Page failed: CD"], hasDial: true)
         let signOut = SignOutScreen().environmentObject(viewModel)
         try await assertReadable(signOut, "sign-out", at: .large, contains: ["Sign out", "Page failed: CD"])
     }
@@ -180,6 +180,65 @@ final class BoardRenderingTests: XCTestCase {
         }
     }
 
+    // MARK: - How the state of a page is told
+
+    func testATimeAcknowledgedWithANewPositionLooksLikeNeitherOfTheOthers() async throws {
+        func row(time: Bool, position: Bool) async throws -> (image: UIImage, text: String) {
+            server.board = BoardJSON.board(controllers: [
+                BoardJSON.controller(
+                    "AB", "PAGED_BACK", page: "10:10", for: "LC2", acknowledged: time && position,
+                    timeAcknowledged: time, positionAcknowledged: position
+                ),
+            ])
+            try await show(board())
+            return try await read(until: ["10:10", "LC2"])
+        }
+        let nothing = try await row(time: false, position: false)
+        let half = try await row(time: true, position: false)
+        let all = try await row(time: true, position: true)
+        attach(nothing.image, "page-not-acknowledged")
+        attach(half.image, "page-position-new")
+        attach(all.image, "page-acknowledged")
+        XCTAssertFalse(pixels(of: half.image) == pixels(of: nothing.image), "As if nothing were acknowledged")
+        XCTAssertFalse(pixels(of: half.image) == pixels(of: all.image), "As if the new position were acknowledged")
+        XCTAssertTrue(half.text.contains("New"), half.text)
+        XCTAssertFalse(nothing.text.contains("New"), nothing.text)
+        XCTAssertFalse(all.text.contains("New"), all.text)
+    }
+
+    /// For someone without the app the console acknowledges. Whether it has must show in the
+    /// shape of the mark, not only in its colour.
+    func testWithoutTheAppAcknowledgedDiffersInShape() async throws {
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        func shape(acknowledged: Bool) async throws -> [Bool] {
+            let person = Controller(
+                initials: "QU", status: .PAGED_BACK,
+                beBack: BeBack(timeString: "10:20", forPosition: "LC1", acknowledged: acknowledged),
+                atTime: now, signInTime: now, registered: false, areaString: "A"
+            )
+            try await show(AvailableCellView(controller: person).padding().environmentObject(viewModel), width: 640)
+            let image = try await settledPicture()
+            attach(image, "no-app-\(acknowledged ? "acknowledged" : "not-acknowledged")")
+            return silhouette(of: image)
+        }
+        let waiting = try await shape(acknowledged: false), done = try await shape(acknowledged: true)
+        let differing = zip(waiting, done).filter { $0 != $1 }.count
+        // Two colours of one shape differ only where an edge fades out.
+        XCTAssertGreaterThan(differing, 150, "Only the colour tells them apart")
+    }
+
+    func testABoardStillLoadingDoesNotSayThatNobodyIsThere() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        server.boardGate = gate
+        try await show(board())
+        let loading = try await settledPicture()
+        attach(loading, "board-loading")
+        let text = try recognizedText(in: loading)
+        server.boardGate = nil
+        for _ in 0..<4 { gate.signal() }
+        XCTAssertFalse(text.contains("No one") || text.contains("Nobody"), text)
+    }
+
     // MARK: - The board changing under a screen
 
     func testAnOpenFormSaysWhatChangedMeanwhile() async throws {
@@ -241,7 +300,7 @@ final class BoardRenderingTests: XCTestCase {
                     let gap = max(
                         other.minX - cancel.maxX, cancel.minX - other.maxX, other.minY - cancel.maxY, cancel.minY - other.maxY
                     )
-                    XCTAssertGreaterThanOrEqual(gap, 16, "\(name): \(words) \(other), Cancel page \(cancel)")
+                    XCTAssertGreaterThanOrEqual(gap, 32, "\(name): \(words) \(other), Cancel page \(cancel)")
                     XCTAssertGreaterThanOrEqual(other.height, 44, "\(name): \(words) is not a whole button")
                 }
                 XCTAssertGreaterThanOrEqual(page.height, 56, "\(name): Page is not the whole button")
@@ -322,10 +381,11 @@ final class BoardRenderingTests: XCTestCase {
     }
 
     private func assertReadable(
-        _ view: some View, _ name: String, at size: DynamicTypeSize, contains expected: [String], line: UInt = #line
+        _ view: some View, _ name: String, at size: DynamicTypeSize, contains expected: [String], hasDial: Bool = false,
+        line: UInt = #line
     ) async throws {
         try await show(view, at: size)
-        try await assertShown(name, contains: expected, line: line)
+        try await assertShown(name, contains: expected, hasDial: hasDial, line: line)
     }
 
     private func show(_ view: some View, at size: DynamicTypeSize = .large, width: CGFloat = 1024) async throws {
@@ -414,6 +474,15 @@ final class BoardRenderingTests: XCTestCase {
             )!.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
         return data
+    }
+
+    /// Every point that is not background, whatever its colour.
+    private func silhouette(of picture: UIImage) -> [Bool] {
+        let data = pixels(of: picture)
+        let background = [data[0], data[1], data[2]].map(Int.init)
+        return stride(from: 0, to: data.count, by: 4).map { offset in
+            (0..<3).contains { abs(Int(data[offset + $0]) - background[$0]) > 12 }
+        }
     }
 
     private func recognizedText(in image: UIImage) throws -> String {

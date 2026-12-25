@@ -24,8 +24,8 @@ enum BoardJSON {
     /// `minute` sets how long they have been in this status, `signedIn` this sign-in.
     static func controller(
         _ initials: String, _ status: String, page: String? = nil, dueAt: String? = nil, for position: String? = nil,
-        acknowledged: Bool = false, on at: String? = nil, minute: Int = 0, signedIn: Int = 0,
-        name: String? = nil
+        acknowledged: Bool = false, timeAcknowledged: Bool? = nil, positionAcknowledged: Bool? = nil,
+        on at: String? = nil, minute: Int = 0, signedIn: Int = 0, name: String? = nil
     ) -> String {
         var fields = [#""initials":"\#(initials)","status":"\#(status)","registered":true,"area":"A""#]
         if status != "NOT_SIGNED_IN" {
@@ -35,7 +35,9 @@ enum BoardJSON {
         if let page {
             let forPosition = position.map { #","forPosition":"\#($0)""# } ?? ""
             let due = dueAt.map { #","dueAt":"\#($0)""# } ?? ""
-            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(forPosition)\#(due)}"#)
+            let parts = (timeAcknowledged.map { #","timeAcknowledged":\#($0)"# } ?? "")
+                + (positionAcknowledged.map { #","positionAcknowledged":\#($0)"# } ?? "")
+            fields.append(#""beBack":{"time":"\#(page)","acknowledged":\#(acknowledged)\#(parts)\#(forPosition)\#(due)}"#)
         }
         if let at { fields.append(#""position":"\#(at)""#) }
         if let name { fields.append(#""name":"\#(name)""#) }
