@@ -362,7 +362,7 @@ struct PagingView: View {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 SectionHeader("Position")
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: Spacing.sm)], spacing: Spacing.sm) {
-                    ForEach(area.positions.compactMap { $0 }, id: \.self) { position in
+                    ForEach(area.positions, id: \.self) { position in
                         Button {
                             beBackPosition = (beBackPosition == position) ? nil : position
                         } label: {

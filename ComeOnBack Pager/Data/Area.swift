@@ -11,9 +11,9 @@ struct Area: Identifiable {
     var id: String { name }
     var name: String
     var facility: String?
-    /// Nullable elements preserved so `PagingView`'s grid can render empty slots; v3
-    /// sends plain strings, which decode into `.some`.
-    var positions: [String?]
+    /// The positions to choose from. The server's list can hold blank entries, left over from
+    /// a fixed grid; as buttons they would be empty and page someone to no position.
+    var positions: [String]
     var controllers: [Controller]
 }
 
@@ -26,7 +26,9 @@ extension Area: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         facility = try? c.decode(String.self, forKey: .facility)
-        positions = (try? c.decode([String?].self, forKey: .positions)) ?? []
+        positions = ((try? c.decode([String?].self, forKey: .positions)) ?? [])
+            .compactMap { $0 }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         controllers = (try? c.decode(LossyArray<Controller>.self, forKey: .controllers))?.elements ?? []
     }
 }

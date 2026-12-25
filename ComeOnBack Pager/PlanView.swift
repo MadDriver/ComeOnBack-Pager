@@ -33,7 +33,7 @@ struct PlanView: View {
     private var knownPositions: [String] {
         var seen = Set<String>()
         return (pagingVM.facility?.areas ?? [])
-            .flatMap { $0.positions.compactMap { $0 } }
+            .flatMap(\.positions)
             .filter { seen.insert($0).inserted }
     }
 
