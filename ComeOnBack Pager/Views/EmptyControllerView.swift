@@ -16,7 +16,7 @@ struct EmptyControllerView: View {
     var body: some View {
         Label(message, systemImage: "person.fill.xmark")
             .font(.body.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.quiet)
             .frame(maxWidth: .infinity, minHeight: BoardColumns.rowHeight)
             .background(
                 RoundedRectangle(cornerRadius: Radius.card)

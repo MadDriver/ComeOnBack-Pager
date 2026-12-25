@@ -360,7 +360,7 @@ final class PagingViewModel: ObservableObject {
             return true
         } catch {
             boardIsBehind()
-            logger.error("\(action.failureTitle): \(error)")
+            logger.error("\(action.summary): \(error)")
             let apiError = error as? APIError
             let outcomeUnknown = apiError?.outcomeUnknown ?? true
             record(ActionFailure(

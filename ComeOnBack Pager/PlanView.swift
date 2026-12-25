@@ -58,6 +58,12 @@ struct PlanView: View {
 
     private var isSubmittable: Bool { !working && position != nil && timeString != nil }
 
+    /// "Plan LC2 at 10:30", as the page form names what its button will do.
+    private var planTitle: String {
+        guard let position, let timeString else { return "Pick a position and a time" }
+        return "Plan \(position) " + ((try? BasicTime(timeString)) != nil ? "at \(timeString)" : timeString)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -68,7 +74,7 @@ struct PlanView: View {
                 }
             }
             .actionBanners(ownActions: [planAction]) { dismiss() }
-            .navigationTitle("Plan a Position")
+            .navigationTitle("Plan a position")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -143,9 +149,10 @@ struct PlanView: View {
 
                 Button(action: { create(overwrite: false) }) {
                     HStack {
-                        if working { ProgressView().tint(.white) }
-                        Text("Create plan")
+                        if working { ProgressView() }
+                        Text(planTitle)
                     }
+                    .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
                 }
                 .buttonStyle(.borderedProminent)
@@ -158,22 +165,31 @@ struct PlanView: View {
 
     @ViewBuilder
     private func overwriteConfirm(_ conflict: ActionFailure) -> some View {
-        VStack(spacing: 20) {
-            Text("A plan for \(position ?? "") already exists"
-                 + (existingPlan.map { " (@ \(displayTime($0.time))\($0.status == "paged" ? ", already paged" : ""))" } ?? "")
-                 + ". Overwrite it?")
+        VStack(spacing: Spacing.xl) {
+            Text("\(position ?? "") already has a plan"
+                 + (existingPlan.map { " for \(displayTime($0.time))" } ?? "")
+                 + ". Replace it?")
+                .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
             if existingPlan?.status == "paged" {
-                Text("The outstanding page it created will be cancelled.")
-                    .font(.caption).foregroundColor(.secondary)
+                Text("Somebody is already paged for it. That page will be cancelled.")
+                    .foregroundColor(.quiet)
+                    .multilineTextAlignment(.center)
             }
-            HStack(spacing: 24) {
-                Button("Back") { pagingVM.dismiss(conflict) }
-                    .buttonStyle(.bordered)
-                Button("Overwrite", role: .destructive) { create(overwrite: true) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(working)
+            HStack(spacing: Spacing.xl * 2) {
+                Button { pagingVM.dismiss(conflict) } label: {
+                    Text("Back").frame(minWidth: 120, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                Button { create(overwrite: true) } label: {
+                    Text("Replace the plan").font(.headline).frame(minWidth: 200, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(working)
             }
+            .controlSize(.large)
+            // The question takes the place of the form under the same finger.
+            .ignoresEarlyTaps()
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -16,7 +16,7 @@ struct TimeOnThisIPad: View {
         if let time = at.flatMap(pagingVM.clock.timeOnThisIPad) {
             Text("\(time.stringValue) on this iPad")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.quiet)
         }
     }
 }
@@ -25,11 +25,21 @@ struct TimeOnThisIPad: View {
 struct RecallTimeLabel: View {
     let time: String
     let at: Date?
+    /// The time is acknowledged while the position is not, so the row as a whole still waits.
+    var acknowledgedAlone = false
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(time)
-                .font(.title3.weight(.semibold).monospacedDigit())
+            HStack(spacing: 2) {
+                Text(time)
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                if acknowledgedAlone {
+                    Image(systemName: "checkmark")
+                        .font(.footnote.weight(.bold))
+                        .foregroundColor(.ackGreen)
+                        .accessibilityLabel("acknowledged")
+                }
+            }
             TimeOnThisIPad(at: at)
                 // Wider than the column, or it would shrink: the gaps beside it are free.
                 .frame(width: BoardColumns.time + BoardColumns.spacing * 2)

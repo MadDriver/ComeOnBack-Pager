@@ -71,13 +71,15 @@ final class BoardRenderingTests: XCTestCase {
         for _ in 0..<200 where viewModel.notYetOnBoard.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
 
         let banners = VStack { ActionBanners(showsPlanPrompts: true); Spacer() }.environmentObject(viewModel)
-        try await assertReadable(banners, "banners-default", at: .large, contains: ["Page failed: CD", "Retry", "Plan exists", "not on the board yet"])
-        try await assertReadable(banners, "banners-accessibility1", at: .accessibility1, contains: ["Page failed: CD", "Retry"])
+        try await assertReadable(banners, "banners-default", at: .large, contains: [
+            "May not have gone out: page CD", "Send again", "Is this the plan for LC2 at 10:30", "not on the board yet",
+        ])
+        try await assertReadable(banners, "banners-accessibility1", at: .accessibility1, contains: ["May not have gone out: page CD", "Send again"])
 
         let paging = NavigationStack { PagingView(target: .controller(cd)) }.environmentObject(viewModel)
-        try await assertReadable(paging, "paging-after-failure", at: .large, contains: ["Page failed: CD"], hasDial: true)
+        try await assertReadable(paging, "paging-after-failure", at: .large, contains: ["May not have gone out: page CD"], hasDial: true)
         let signOut = SignOutScreen().environmentObject(viewModel)
-        try await assertReadable(signOut, "sign-out", at: .large, contains: ["Sign out", "Page failed: CD"])
+        try await assertReadable(signOut, "sign-out", at: .large, contains: ["Sign out", "May not have gone out: page CD"])
     }
 
     func testAnOldBoardSaysSoOverAForm() async throws {
@@ -87,7 +89,7 @@ final class BoardRenderingTests: XCTestCase {
         clock = localTime(10, 6)
         let signOut = SignOutScreen().environmentObject(viewModel)
         try await assertReadable(signOut, "old-board", at: .large, contains: [
-            "Board last updated 10:05", "Paged 10:10 LC2", "On position LC1",
+            "This board is 1 min old", "Last update 10:05", "Paged 10:10 LC2", "On position LC1",
         ])
     }
 
@@ -131,7 +133,7 @@ final class BoardRenderingTests: XCTestCase {
         clock += 60
         let signOut = SignOutScreen().environmentObject(viewModel)
         try await assertReadable(signOut, "zone-banners", at: .large, contains: [
-            "Board last updated 10:05", "11:05 on this iPad", "10:05 AM (11:05 AM on this iPad)",
+            "Last update 10:05", "11:05 on this iPad", "10:05 (11:05 on this iPad)",
         ])
     }
 

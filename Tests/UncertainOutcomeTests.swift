@@ -271,7 +271,7 @@ final class UncertainOutcomeTests: XCTestCase {
         XCTAssertEqual(viewModel.failure(for: action(overwrite: false))?.code, "plan_exists")
         server.write = .http(500, "")
         await viewModel.perform(action(overwrite: true))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Plan failed: LC2 at 10:40"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["May not be done: plan LC2 at 10:40"])
         XCTAssertNil(viewModel.failures.first?.code)
     }
 
@@ -338,7 +338,7 @@ final class UncertainOutcomeTests: XCTestCase {
         await viewModel.perform(.pairTeam(ojti: people[0], trainee: people[1]))
         server.write = .ok
         await viewModel.perform(.pairTeam(ojti: people[2], trainee: people[3]))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Pair team failed: AB + CD"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: pair AB + CD"])
     }
 
     func testARefusalOfAnEarlierLoginLeavesTheEnrollmentAlone() async throws {

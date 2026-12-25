@@ -47,6 +47,7 @@ struct ClockView: View {
                 ForEach(minutes.indices, id: \.self) { index in
                     Text("\(minutes[index])")
                         .frame(width: 60, height: 60)
+                        .foregroundColor(selectedMinute == minutes[index] ? .onAccent : .primary)
                         .background(selectedMinute == minutes[index] ? Color.accentColor : .clear)
                         .font(.system(size: 30))
                         .font(.caption.bold())
@@ -55,6 +56,8 @@ struct ClockView: View {
                         .offset(y: width / 2.4)
                         .rotationEffect(.init(degrees: Double(index) * 30))
                         .opacity(showNumber(minute: minutes[index]) ? 1 : 0)
+                        .accessibilityLabel("Minute \(minutes[index])")
+                        .accessibilityAddTraits(selectedMinute == minutes[index] ? [.isButton, .isSelected] : .isButton)
                         .onTapGesture {
                             if selectedMinute == minutes[index] {
                                 // Unselect tapped on currently selectedMinute

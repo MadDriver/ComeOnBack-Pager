@@ -7,6 +7,12 @@ struct OnPositionCellView: View {
 
     private var moveAction: ConsoleAction { .moveOffPosition(.controller(controller)) }
 
+    private var spoken: String {
+        let since = controller.atTime.map { " for \($0.relative(to: pagingVM.now()))" } ?? ""
+        return [controller.initials, controller.name, "on position \(controller.position ?? "not named")\(since)"]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
     var body: some View {
         HStack(spacing: Spacing.md) {
             ControllerLabel(initials: controller.initials, name: controller.name)
@@ -15,11 +21,13 @@ struct OnPositionCellView: View {
 
             VStack(alignment: .trailing, spacing: 0) {
                 if let position = controller.position, !position.isEmpty {
-                    Text(position).font(.body.weight(.semibold))
+                    Text(position).font(.title3.weight(.semibold))
+                } else {
+                    Text("No position").font(.caption).foregroundStyle(Color.quiet)
                 }
                 Text(controller.atTime?.relative(to: pagingVM.now()) ?? "")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.quiet)
             }
             .shrinksToFit()
 
@@ -29,7 +37,7 @@ struct OnPositionCellView: View {
                         .progressViewStyle(CircularProgressViewStyle(tint: Color.accentColor))
                 } else {
                     Image(systemName: "arrowshape.right")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.quiet)
                 }
             }
             .frame(width: BoardColumns.status)
@@ -40,6 +48,11 @@ struct OnPositionCellView: View {
         .onTapGesture {
             Task { await pagingVM.perform(moveAction) }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityHint("Moves \(controller.initials) off position")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { Task { await pagingVM.perform(moveAction) } }
     }
 }
 

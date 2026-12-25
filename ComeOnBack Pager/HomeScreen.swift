@@ -9,7 +9,8 @@ import SwiftUI
 import OSLog
 
 class DisplaySettings: ObservableObject {
-    @Published var useMilitaryTime = false
+    /// 24 hours, as on every other screen. A tap on the clock still switches it.
+    @Published var useMilitaryTime = true
 }
 
 struct HomeScreen: View {
@@ -27,16 +28,17 @@ struct HomeScreen: View {
     @State private var planViewIsActive = false
     @State private var changeTheme = false
     @State private var screenBrightness = 1.0
+    @State private var askingToSignOutThisIPad = false
+    @State private var bannersHeight = 0
 
     init(api: APIClient, now: @escaping () -> Date = Date.init) {
         _pagingVM = StateObject(wrappedValue: PagingViewModel(api: api, now: now))
     }
 
-    private var showingError: Binding<Bool> {
-        Binding(
-            get: { pagingVM.errorMessage != nil },
-            set: { if !$0 { pagingVM.errorMessage = nil } }
-        )
+    /// Whatever can put the board back under a finger that was aimed at something else.
+    private var coversShown: [Bool] {
+        [signInViewIsActive, signOutViewIsActive, messagesViewIsActive, pairTeamViewIsActive, planViewIsActive,
+         changeTheme, askingToSignOutThisIPad]
     }
 
     var body: some View {
@@ -44,18 +46,25 @@ struct HomeScreen: View {
             VStack(spacing: 0) {
                 topBar
                 Divider()
-                ActionBanners(showsPlanPrompts: true)
-                GeometryReader { geometry in
-                    HStack(spacing: 0) {
-                        // 40/60: the AVAILABLE table no longer stretches to fill its
-                        // side, so the left column can afford wider, readable rows.
-                        OnPositionView(items: pagingVM.onPositionItems)
-                            .frame(width: geometry.size.width * 0.4)
-                        Divider()
-                        AvailableView()
-                            .frame(maxWidth: .infinity)
-                    } // HStack
-                } // GeoReader
+                ActionBanners(showsPlanPrompts: true).reportingHeight(to: $bannersHeight)
+                if pagingVM.facility == nil {
+                    BoardNotThereYet(noAnswer: pagingVM.errorMessage != nil)
+                } else {
+                    GeometryReader { geometry in
+                        HStack(spacing: 0) {
+                            // 40/60: the AVAILABLE table no longer stretches to fill its
+                            // side, so the left column can afford wider, readable rows.
+                            OnPositionView(items: pagingVM.onPositionItems)
+                                .frame(width: geometry.size.width * 0.4)
+                            Divider()
+                            AvailableView()
+                                .frame(maxWidth: .infinity)
+                        } // HStack
+                    } // GeoReader
+                    // One tap on a row moves someone off position, so the rows wait half a
+                    // second after a banner has moved them or a form above them has closed.
+                    .ignoresEarlyTaps(restartingOn: [bannersHeight] + coversShown.map { $0 ? 1 : 0 })
+                }
             } // VStack
             .toolbar(.hidden, for: .navigationBar)
         } // NavStack
@@ -92,10 +101,15 @@ struct HomeScreen: View {
         .refreshable {
             await pagingVM.refresh()
         }
-        .alert("Connection issue", isPresented: showingError) {
-            Button("OK", role: .cancel) { pagingVM.errorMessage = nil }
+        .confirmationDialog(
+            "Sign this iPad out?", isPresented: $askingToSignOutThisIPad, titleVisibility: .visible
+        ) {
+            Button("Sign this iPad out", role: .destructive) {
+                Task { await sessionStore.logout() }
+            }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(pagingVM.errorMessage ?? "")
+            Text("Nobody can be paged from it until an admin enrolls it again with a new code.")
         }
         .onChange(of: screenBrightness) { newValue in
             UIScreen.main.brightness = CGFloat(newValue)
@@ -110,7 +124,8 @@ struct HomeScreen: View {
             if let name = pagingVM.facility?.name, !name.isEmpty {
                 Text(name)
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.quiet)
+                    .accessibilityAddTraits(.isHeader)
             }
             HeaderView(clock: pagingVM.now)
                 .layoutPriority(1) // the buttons shrink before the clock does
@@ -147,18 +162,43 @@ struct HomeScreen: View {
                 }
                 Divider()
                 Button(role: .destructive) {
-                    Task { await sessionStore.logout() }
+                    askingToSignOutThisIPad = true
                 } label: {
-                    Label("Sign out / re-enroll device", systemImage: "rectangle.portrait.and.arrow.right")
+                    Label("Sign this iPad out…", systemImage: "rectangle.portrait.and.arrow.right")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title2)
             }
+            .accessibilityLabel("More")
         }
         // Everything here has to share one line, so past this size it would be cut off.
         .shrinksToFit()
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.sm)
+    }
+}
+
+/// In place of the two lists until the first board has arrived. Still, not a spinner: an
+/// empty list would say that nobody is there.
+private struct BoardNotThereYet: View {
+    let noAnswer: Bool
+
+    var body: some View {
+        VStack(spacing: Spacing.md) {
+            Image(systemName: noAnswer ? "wifi.exclamationmark" : "arrow.triangle.2.circlepath")
+                .font(.largeTitle)
+                .foregroundColor(noAnswer ? .pendingOrange : .quiet)
+                .accessibilityHidden(true)
+            Text(noAnswer ? "No answer from the server yet" : "Loading the board")
+                .font(.title2.weight(.semibold))
+            Text(noAnswer ? "Nobody can be paged from this iPad until the board is here. Trying again."
+                          : "This takes a moment.")
+                .font(.body)
+                .foregroundStyle(Color.quiet)
+                .multilineTextAlignment(.center)
+        }
+        .padding(Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

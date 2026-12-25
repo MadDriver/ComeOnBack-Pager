@@ -31,22 +31,27 @@ struct PairTeamView: View {
         return .pairTeam(ojti: ojti, trainee: trainee)
     }
     private var pairing: Bool { pairAction.map(pagingVM.isRunning) ?? false }
+    private var pairTitle: String {
+        guard let ojti, let trainee else { return "Pick an instructor and a trainee" }
+        return "Pair: \(ojti) instructs \(trainee)"
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if unteamed.count < 2 {
-                        ContentUnavailableFallback(text: "Need at least two signed-in, un-teamed controllers to pair a team.")
+                        ContentUnavailableFallback(text: "A team needs two people who are signed in and not in a team yet.")
                     } else {
-                        section(title: "OJTI", pool: unteamed, selection: $ojti, exclude: trainee)
-                        section(title: "TRAINEE", pool: unteamed, selection: $trainee, exclude: ojti)
+                        section(title: "Instructor (OJTI)", pool: unteamed, selection: $ojti, exclude: trainee)
+                        section(title: "Trainee", pool: unteamed, selection: $trainee, exclude: ojti)
 
                         Button(action: pair) {
                             HStack {
-                                if pairing { ProgressView().tint(.white) }
-                                Text("Pair \(ojti ?? "—") + \(trainee ?? "—")")
+                                if pairing { ProgressView() }
+                                Text(pairTitle)
                             }
+                            .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 56)
                         }
                         .buttonStyle(.borderedProminent)
@@ -60,23 +65,29 @@ struct PairTeamView: View {
                         SectionHeader("Current teams").padding(.horizontal)
                         ForEach(pagingVM.teamUnits) { unit in
                             HStack {
-                                Text(unit.label).bold()
+                                TeamLabel(unit: unit)
                                 Spacer()
-                                Button(role: .destructive) {
+                                Button {
                                     Task { await pagingVM.perform(.splitTeam(unit)) }
                                 } label: {
-                                    Label("Split", systemImage: "person.2.slash")
+                                    Label("Split team", systemImage: "person.2.slash")
+                                        .frame(minHeight: 44)
                                 }
+                                .buttonStyle(.bordered)
+                                .tint(.quiet)
                                 .disabled(pagingVM.isRunning(.splitTeam(unit)))
+                                .accessibilityLabel("Split \(unit.ojti.initials) and \(unit.trainee.initials)")
                             }
                             .padding(.horizontal)
+                            .padding(.vertical, Spacing.xs)
                         }
                     }
                 }
                 .padding(.top)
             }
             .actionBanners(ownActions: [pairAction].compactMap { $0 }) { dismiss() }
-            .navigationTitle("Training Teams")
+            .navigationTitle("Teams")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }

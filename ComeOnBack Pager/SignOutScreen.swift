@@ -11,14 +11,14 @@ import OSLog
 struct SignOutScreen: View {
     
     enum SignOutFilterOptions: String, CaseIterable, Identifiable {
-        case all = "All Controllers"
-        case onBreak = "On Break Only"
+        case all = "Everybody"
+        case onBreak = "On break only"
         var id: Self { self }
     }
     
     enum SignOutSortOptions: String, CaseIterable, Identifiable {
-        case alpha = "A-Z"
-        case time = "Sign On Time"
+        case alpha = "A to Z"
+        case time = "Longest signed in first"
         var id: Self { self }
         
     }
@@ -75,57 +75,77 @@ struct SignOutScreen: View {
 
     var body: some View {
         VStack {
-            Picker("", selection: $selectedSignOutFilterOption) {
+            Text("Sign out")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, Spacing.sm)
+
+            Picker("Who is shown", selection: $selectedSignOutFilterOption) {
                 ForEach (SignOutFilterOptions.allCases) { option in
                     Text("\(option.rawValue)")
                 }
-            }.pickerStyle(.segmented)
-            
-            Picker("", selection: $selectedSignOutSortOption) {
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+
+            Picker("Order", selection: $selectedSignOutSortOption) {
                 ForEach (SignOutSortOptions.allCases) { option in
                     Text("\(option.rawValue)")
                 }
-            }.pickerStyle(.segmented)
-            
-            HStack {
-                Spacer()
-                Button("Select All") {
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+
+            HStack(spacing: Spacing.xl) {
+                Button("Select all") {
                     selectedInitials = Set(controllers.map(\.initials))
                 }
-                Spacer()
-                Button("Select None") {
+                Button("Select none") {
                     selectedInitials = []
                 }
-                Spacer()
             } // HStack
+            .buttonStyle(.bordered)
             
             ScrollView {
                 // Same adaptive grid as SignInScreen, so both screens lay initials out alike.
                 LazyVGrid(columns: columns, spacing: Spacing.lg) {
                     ForEach(controllers) { controller in
                         let signInTime = controller.signInTime?.relative(to: pagingVM.now()) ?? ""
-                        SelectableChip(label: "\(controller.initials) — \(signInTime)",
-                                       detail: controller.signOutLoses,
-                                       selected: selectedInitials.contains(controller.initials))
-                            .onTapGesture { selectedInitials.formSymmetricDifference([controller.initials]) }
+                        Button {
+                            selectedInitials.formSymmetricDifference([controller.initials])
+                        } label: {
+                            SelectableChip(label: "\(controller.initials) · \(signInTime)",
+                                           detail: signOutEnds(for: controller),
+                                           selected: selectedInitials.contains(controller.initials))
+                        }
+                        .buttonStyle(.plain)
                     } // forEach
+                }
+                .padding(.horizontal)
+                if controllers.isEmpty {
+                    ContentUnavailableFallback(text: "Nobody is signed in.")
                 }
             } // ScrollView
 
-            HStack(spacing: 200) {
-                Button("Cancel", role: .cancel, action: dismissSignOutSheet)
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                Button(selection.buttonTitle("Sign out"), action: signOutControllers)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(pagingVM.isRunning(signOutAction) || selection.controllers.isEmpty)
-            } //HStack
+            FormButtons(
+                cancel: dismissSignOutSheet, title: selection.buttonTitle("Sign out"), action: signOutControllers,
+                disabled: pagingVM.isRunning(signOutAction) || selection.controllers.isEmpty
+            )
         } // VStack
         .onAppear { openedOn = openedOn ?? pagingVM.facility }
         .actionBanners(ownActions: [signOutAction]) { dismiss() }
     } // Body
     
+    /// What ends with the sign-out, as the board has it now: a page, a position, a team.
+    /// "Paged 10:20 LC2 · Team with HD"
+    private func signOutEnds(for controller: Controller) -> String? {
+        let team = pagingVM.team(forInitials: controller.initials).map {
+            "Team with \($0.ojti == controller.initials ? $0.trainee : $0.ojti)"
+        }
+        let ends = [controller.signOutLoses, team].compactMap { $0 }
+        return ends.isEmpty ? nil : ends.joined(separator: " · ")
+    }
+
     func dismissSignOutSheet() {
         dismiss()
     }

@@ -49,14 +49,16 @@ struct HeaderView: View {
             HStack(spacing: Spacing.sm) {
                 Text(localTimeString)
                     .onTapGesture { displaySettings.useMilitaryTime.toggle() }
-                Text("·").foregroundStyle(.secondary)
-                Text("\(utcTimeString)z")
+                    .accessibilityLabel("\(localTimeString) at the facility")
+                Text("·").foregroundStyle(Color.quiet).accessibilityHidden(true)
+                Text("\(utcTimeString) Z")
+                    .accessibilityLabel("\(utcTimeString) Zulu")
             }
             .font(.system(.title2).weight(.semibold).monospacedDigit())
             if let timeOnThisIPad {
                 Text("\(timeOnThisIPad) on this iPad")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.quiet)
             }
         }
         .onAppear {

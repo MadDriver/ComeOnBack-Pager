@@ -48,7 +48,7 @@ final class FailureHandlingTests: XCTestCase {
         let sent = await viewModel.perform(pageCD())
 
         XCTAssertFalse(sent)
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Page failed: CD at 10:10 for LC1"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["May not have gone out: page CD at 10:10 for LC1"])
         XCTAssertEqual(viewModel.failures.first?.reason, "The server reported an error (500).")
         XCTAssertNil(person("CD").beBack)
         XCTAssertFalse(viewModel.isRunning(pageCD()))
@@ -84,7 +84,7 @@ final class FailureHandlingTests: XCTestCase {
         server.write = .http(500, "")
         await viewModel.perform(pageCD(at: "ASAP"))
         await viewModel.perform(pageCD(at: "SOON"))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Page failed: CD SOON for LC1"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["May not have gone out: page CD SOON for LC1"])
 
         server.write = .ok
         await viewModel.perform(pageCD(at: "ASAP"))
@@ -98,7 +98,8 @@ final class FailureHandlingTests: XCTestCase {
         await viewModel.perform(.acknowledge(person("AB")))
         XCTAssertEqual(
             viewModel.failures.map(\.title),
-            ["Acknowledge failed: AB", "Page failed: EF ASAP", "Page failed: CD at 10:10 for LC1"]
+            ["May not be done: acknowledge for AB", "May not have gone out: page EF ASAP",
+             "May not have gone out: page CD at 10:10 for LC1"]
         )
 
         server.write = .ok
@@ -111,7 +112,7 @@ final class FailureHandlingTests: XCTestCase {
         await viewModel.perform(pageCD())
         await viewModel.perform(.acknowledge(person("AB")))
         viewModel.dismiss(try XCTUnwrap(viewModel.failures.first))
-        XCTAssertEqual(viewModel.failures.map(\.title), ["Page failed: CD at 10:10 for LC1"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["May not have gone out: page CD at 10:10 for LC1"])
     }
 
     func testDoubleTapSendsOnePage() async {
@@ -147,34 +148,34 @@ final class FailureHandlingTests: XCTestCase {
         let attempt = UUID()
         let message = CannedMessage(id: 9, text: "Call the desk", phoneNumber: nil, sortOrder: 0)
         let cases: [(ConsoleAction, route: String, title: String)] = [
-            (pageCD(for: nil), "POST controllers/CD/beback", "Page failed: CD at 10:10"),
-            (.page(.team(team(3)), BeBack(timeString: "ASAP")), "POST teams/3/beback", "Page failed: TA + TB ASAP"),
-            (.cancelPage(.controller(person("AB"))), "DELETE controllers/AB/beback", "Cancel page failed: AB"),
-            (.cancelPage(.team(team(3))), "DELETE teams/3/beback", "Cancel page failed: TA + TB"),
-            (.acknowledge(person("AB")), "POST controllers/AB/beback/acknowledge", "Acknowledge failed: AB"),
+            (pageCD(for: nil), "POST controllers/CD/beback", "Not sent: page CD at 10:10"),
+            (.page(.team(team(3)), BeBack(timeString: "ASAP")), "POST teams/3/beback", "Not sent: page TA + TB ASAP"),
+            (.cancelPage(.controller(person("AB"))), "DELETE controllers/AB/beback", "Not done: cancel the page to AB"),
+            (.cancelPage(.team(team(3))), "DELETE teams/3/beback", "Not done: cancel the page to TA + TB"),
+            (.acknowledge(person("AB")), "POST controllers/AB/beback/acknowledge", "Not done: acknowledge for AB"),
             (.moveOnPosition(.controller(person("CD")), position: nil), "POST controllers/CD/position",
-             "Move on position failed: CD"),
+             "Not done: move CD on position"),
             (.moveOnPosition(.team(team(3)), position: "LC2"), "POST teams/3/position",
-             "Move on position failed: TA + TB to LC2"),
+             "Not done: move TA + TB on position LC2"),
             (.moveOffPosition(.controller(person("OP"))), "DELETE controllers/OP/position",
-             "Move off position failed: OP"),
-            (.moveOffPosition(.team(team(4))), "DELETE teams/4/position", "Move off position failed: OA + OB"),
-            (.signIn([person("NS")], attempt: attempt), "POST controllers/signin", "Sign in failed: NS"),
+             "Not done: move OP off position"),
+            (.moveOffPosition(.team(team(4))), "DELETE teams/4/position", "Not done: move OA + OB off position"),
+            (.signIn([person("NS")], attempt: attempt), "POST controllers/signin", "Not done: sign in NS"),
             (.signOut([person("AB"), person("CD")], attempt: attempt), "POST controllers/signout",
-             "Sign out failed: AB, CD"),
-            (.pairTeam(ojti: person("EF"), trainee: person("GH")), "POST teams", "Pair team failed: EF + GH"),
-            (.splitTeam(team(3)), "DELETE teams/3", "Split team failed: TA + TB"),
+             "Not done: sign out AB, CD"),
+            (.pairTeam(ojti: person("EF"), trainee: person("GH")), "POST teams", "Not done: pair EF + GH"),
+            (.splitTeam(team(3)), "DELETE teams/3", "Not done: split TA + TB"),
             (.createPlan(position: "LC1", time: "9:50", existing: nil, overwrite: false, attempt: attempt),
-             "POST positions/planned", "Plan failed: LC1 at 09:50"),
+             "POST positions/planned", "Not done: plan LC1 at 09:50"),
             (.assignPlan(plan, to: .controller(person("CD"))), "POST positions/planned/7/assign",
-             "Page failed: CD at 09:40 for LC2"),
+             "Not sent: page CD at 09:40 for LC2"),
             (.assignPlan(plan, to: .team(team(3))), "POST positions/planned/7/assign",
-             "Page failed: TA + TB at 09:40 for LC2"),
+             "Not sent: page TA + TB at 09:40 for LC2"),
             (.adoptPlan(plan, by: person("AB"), page: BeBack(timeString: "SOON")), "POST positions/planned/7/assign",
              "AB was paged, but not linked to the LC2 plan"),
-            (.cancelPlan(plan), "DELETE positions/planned/7", "Cancel plan failed: LC2 at 09:40"),
+            (.cancelPlan(plan), "DELETE positions/planned/7", "Not done: cancel the plan for LC2 at 09:40"),
             (.sendMessage(message, to: [person("AB"), person("CD")], attempt: attempt), "POST messages/send",
-             "Message failed: \u{201C}Call the desk\u{201D} to AB, CD"),
+             "Not sent: message \u{201C}Call the desk\u{201D} to AB, CD"),
         ]
         server.write = .error(400, code: "bad_request", message: "No.")
 

@@ -38,7 +38,7 @@ extension Date {
         }
 
         if hours > 0 {
-            return ("\(hours)h \(minutes)m")
+            return String(format: "%dh %02dm", hours, minutes)
         }
 
         if minutes > 0 {

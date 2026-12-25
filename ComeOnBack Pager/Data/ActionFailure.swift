@@ -30,7 +30,7 @@ struct ActionFailure: Identifiable, Equatable {
     var change: String? = nil
 
     var id: String { action.id }
-    var title: String { action.failureTitle }
+    var title: String { action.failureTitle(outcomeUnknown: outcomeUnknown) }
 }
 
 /// What the person can safely do about a failure now.

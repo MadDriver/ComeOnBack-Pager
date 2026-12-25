@@ -18,7 +18,7 @@ struct OnPositionView: View {
             BoardSectionTitle(title: "On position", count: items.count)
 
             if items.isEmpty {
-                EmptyControllerView(message: "No one on position")
+                EmptyControllerView(message: "Nobody on position")
             } else {
                 List {
                     ForEach(items) { item in
@@ -54,20 +54,23 @@ struct OnPositionTeamCellView: View {
     var unit: TeamUnit
     var body: some View {
         HStack(spacing: Spacing.md) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Spacing.sm) {
-                    Text(unit.label).font(.title3.weight(.bold))
-                    TeamBadge()
+            TeamLabel(unit: unit)
+
+            Spacer(minLength: Spacing.xs)
+
+            // Position over time on position, as in a lone controller's row. The list adds
+            // the arrow that says this row opens something.
+            VStack(alignment: .trailing, spacing: 0) {
+                if let position = unit.ojti.position, !position.isEmpty {
+                    Text(position).font(.title3.weight(.semibold))
                 }
                 Text(unit.ojti.atTime?.relative(to: pagingVM.now()) ?? "")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.quiet)
             }
             .shrinksToFit()
-            Spacer(minLength: Spacing.xs)
-            Image(systemName: "arrowshape.right")
-                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, Spacing.md)
+        .padding(.leading, Spacing.md)
         .frame(minHeight: BoardColumns.rowHeight)
     }
 }

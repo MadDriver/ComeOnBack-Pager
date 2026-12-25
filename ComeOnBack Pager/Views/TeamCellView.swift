@@ -26,15 +26,17 @@ struct TeamCellView: View {
 
             ZStack {
                 if let beBack = unit.beBack {
-                    RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack))
+                    RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack),
+                                    acknowledgedAlone: unit.acknowledgement == .timeOnly)
                 }
             }
             .frame(width: BoardColumns.time)
 
             ZStack {
-                if let forPosition = unit.beBack?.forPosition { Text(forPosition) }
+                if let beBack = unit.beBack {
+                    PagePositionLabel(position: beBack.forPosition, isNew: unit.acknowledgement == .timeOnly)
+                }
             }
-            .font(.body.weight(.semibold))
             .frame(width: BoardColumns.position)
 
             ZStack {
@@ -43,7 +45,19 @@ struct TeamCellView: View {
             .frame(width: BoardColumns.plan, alignment: .leading)
 
             ZStack {
-                if let beBack = unit.beBack { AckIcon(acknowledged: beBack.acknowledged) }
+                if unit.beBack != nil {
+                    VStack(spacing: 0) {
+                        AckMark(acknowledgement: unit.acknowledgement)
+                        // One of the two has acknowledged: the team still waits for the other.
+                        if unit.onlyAcknowledgedBy != nil {
+                            Text("1 of 2").font(.caption2.weight(.semibold)).foregroundColor(.quiet)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(
+                        unit.onlyAcknowledgedBy.map { "Acknowledged by \($0) only" } ?? unit.acknowledgement.spoken
+                    )
+                }
             }
             .frame(width: BoardColumns.status)
 

@@ -37,6 +37,11 @@ struct AssignPlanView: View {
         return pagingVM.teamUnits.first { $0.id == pickedTeam }.map { .team($0) }
     }
 
+    /// "at 09:40", but plain "ASAP".
+    private var when: String {
+        (try? BasicTime(plan.time)) != nil ? "at \(displayTime(plan.time))" : plan.time
+    }
+
     private var planAsOpened: PlannedPosition { openedOn?.current(plan) ?? plan }
 
     private var working: Bool { pagingVM.isRunning(.cancelPlan(plan)) }
@@ -45,8 +50,8 @@ struct AssignPlanView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Assigning pages them for \(plan.position) at \(displayTime(plan.time)).")
-                    .foregroundColor(.secondary)
+                Text("Whoever is assigned is paged for \(plan.position) \(when).")
+                    .foregroundColor(.quiet)
 
                 if !pagingVM.teamUnits.isEmpty {
                     SectionHeader("Teams")
@@ -57,6 +62,7 @@ struct AssignPlanView: View {
                                 pickedController = nil
                             } label: {
                                 SelectableChip(label: unit.label, selected: pickedTeam == unit.team.id)
+                                    .accessibilityLabel("\(unit.ojti.initials) instructs \(unit.trainee.initials)")
                             }
                             .buttonStyle(.plain)
                         }
@@ -77,37 +83,42 @@ struct AssignPlanView: View {
                     }
                 }
 
-                HStack(spacing: Spacing.lg) {
+                // As in the page form: cancelling on the left, well apart from the main button.
+                HStack(spacing: Spacing.xl * 2) {
+                    Button(action: cancelPlan) {
+                        Label("Cancel plan", systemImage: "calendar.badge.minus")
+                            .frame(minHeight: 56).padding(.horizontal)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.quiet)
+                    .controlSize(.large)
+                    .disabled(working)
+
                     Button(action: assign) {
                         HStack {
-                            if working { ProgressView().tint(.white) }
-                            Text("Assign & page")
+                            if working { ProgressView() }
+                            Text(assignee.map { "Assign and page \($0.label)" } ?? "Assign and page")
                         }
+                        .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 56)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!canAssign)
-
-                    Button(role: .destructive, action: cancelPlan) {
-                        Text("Cancel plan").frame(minHeight: 56).padding(.horizontal)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .disabled(working)
                 }
+                .padding(.top, Spacing.sm)
             }
             .padding()
         }
         .onAppear { openedOn = openedOn ?? pagingVM.facility }
         // Assign and cancel share an id, so this covers both.
         .actionBanners(ownActions: [.cancelPlan(plan)]) { dismiss() }
-        .navigationTitle("Fill \(plan.position) @ \(displayTime(plan.time))")
+        .navigationTitle("Fill \(plan.position) \(when)")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Close") { dismiss() }
             }
         }
     }

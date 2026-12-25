@@ -3,7 +3,7 @@
 //  ComeOnBack Pager
 //
 //  Kiosk enrollment: replaces the old free-text `FacilityPickerScreen`. Tapping
-//  "Enroll this workstation" opens the atcauth web-auth sheet (`SessionStore.login()`),
+//  "Enroll this iPad" opens the atcauth web-auth sheet (`SessionStore.login()`),
 //  where an admin-minted one-time code binds this device to a facility console. On
 //  success the app gates through to the board; the facility comes from the token.
 //
@@ -22,32 +22,34 @@ struct EnrollmentScreen: View {
             Text("ComeOnBack Pager")
                 .font(.largeTitle.bold())
 
-            Text("This workstation isn't enrolled yet.")
+            Text("This iPad is signed out. Nobody can be paged from it.")
                 .font(.title3)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.quiet)
+                .multilineTextAlignment(.center)
 
             Button(action: enroll) {
                 if sessionStore.isLoggingIn {
                     ProgressView()
-                        .frame(width: 320, height: 56)
+                        .frame(maxWidth: 320, minHeight: 56)
                 } else {
-                    Text("Enroll this workstation")
+                    Text("Enroll this iPad")
                         .font(.title2.bold())
-                        .frame(width: 320, height: 56)
+                        .shrinksToFit()
+                        .frame(maxWidth: 320, minHeight: 56)
                 }
             }
             .buttonStyle(.borderedProminent)
             .disabled(sessionStore.isLoggingIn)
 
-            Text("Ask a facility admin to mint an enrollment code, then enter it on the sign-in page.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            Text("Ask a facility admin for an enrollment code, then enter it on the sign-in page.")
+                .font(.callout)
+                .foregroundStyle(Color.quiet)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
 
             if let error = sessionStore.loginError {
-                Text(error)
-                    .foregroundColor(.red)
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundColor(.danger)
                     .bold()
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 420)
@@ -55,6 +57,8 @@ struct EnrollmentScreen: View {
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The whole screen has to fit: there is nothing to scroll to.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
     private func enroll() {

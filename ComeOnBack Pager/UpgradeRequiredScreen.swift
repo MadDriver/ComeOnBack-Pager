@@ -14,14 +14,14 @@ struct UpgradeRequiredScreen: View {
         VStack(spacing: 20) {
             Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
                 .font(.system(size: 72))
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.pendingOrange)
 
-            Text("Update Required")
+            Text("Update required")
                 .font(.largeTitle.bold())
 
-            Text("This workstation needs an update — contact your admin.")
+            Text("This iPad needs a newer version of the app. Ask your facility admin.")
                 .font(.title3)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.quiet)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 480)
         }

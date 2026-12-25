@@ -66,7 +66,8 @@ struct BoardSectionTitle: View {
             SectionHeader(title)
             Text("\(count)")
                 .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.quiet)
+                .accessibilityLabel("\(count) \(count == 1 ? "row" : "rows")")
                 .padding(.horizontal, Spacing.sm).padding(.vertical, 1)
                 .background(Color.tileFill, in: Capsule())
             Spacer()
@@ -101,80 +102,117 @@ struct BoardColumnHeader: View {
 struct ControllerLabel: View {
     let initials: String
     let name: String?
+    /// Without the app a page reaches nobody: the console has to call them.
+    var hasApp = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(initials)
-                .font(.title3.weight(.bold))
+            HStack(spacing: Spacing.xs) {
+                Text(initials)
+                    .font(.title3.weight(.bold))
+                if !hasApp {
+                    Image(systemName: "iphone.slash")
+                        .font(.footnote.weight(.semibold))
+                }
+            }
             if let name, !name.isEmpty {
                 Text(name)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.quiet)
                     // A long name on one line would shrink until it can't be read.
                     .lineLimit(2)
             }
         }
         .shrinksToFit()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([initials, name, hasApp ? nil : "no app"].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
-/// A team's two sets of initials. The roles and the tag give way first, so the initials
-/// stay readable in a narrow column or at a large text size.
+/// A team as "WM instructs HD". The word gives way first, so the initials stay readable in a
+/// narrow column or at a large text size.
 struct TeamLabel: View {
     let unit: TeamUnit
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.sm) { TeamBadge(); names(withRoles: true) }
-            HStack(spacing: Spacing.sm) { TeamBadge(); names(withRoles: false) }
-            names(withRoles: false)
+            names(joinedBy: " instructs ")
+            names(joinedBy: " + ")
         }
         .shrinksToFit()
+        .accessibilityLabel("\(unit.ojti.initials) instructs \(unit.trainee.initials)")
     }
 
     // One Text, so it shrinks as a whole instead of squeezing one of its parts.
-    private func names(withRoles: Bool) -> Text {
-        initials(unit.ojti, role: withRoles ? "OJTI" : nil)
-            + Text(" + ").foregroundColor(.secondary)
-            + initials(unit.trainee, role: withRoles ? "TRN" : nil)
-    }
-
-    private func initials(_ controller: Controller, role: String?) -> Text {
-        let initials = Text(controller.initials).font(.title3.weight(.bold))
-        guard let role else { return initials }
-        return initials + Text(" \(role)").font(.caption2).foregroundColor(.secondary).baselineOffset(4)
+    private func names(joinedBy word: String) -> Text {
+        Text(unit.ojti.initials).font(.title3.weight(.bold))
+            + Text(word).font(.subheadline).foregroundColor(.quiet)
+            + Text(unit.trainee.initials).font(.title3.weight(.bold))
     }
 }
 
-/// The small "TEAM" tag shown on training-team rows (both board sides).
-struct TeamBadge: View {
-    var body: some View {
-        Text("TEAM")
-            .font(.caption2).bold()
-            .padding(.horizontal, Spacing.sm).padding(.vertical, 2)
-            .background(Color.accentColor.opacity(0.22), in: Capsule())
-    }
-}
-
-/// The orange "plan: XX" badge shared by the controller and team rows.
+/// The "Plan LC2" badge shared by the controller and team rows: this page fills a plan.
 struct PlanBadge: View {
     let position: String
     var body: some View {
-        Text("plan: \(position)")
-            .font(.caption).bold()
-            .foregroundColor(.pendingOrange)
+        Label("Plan \(position)", systemImage: "calendar")
+            .font(.caption.weight(.semibold))
+            .foregroundColor(.quiet)
             .shrinksToFit()
     }
 }
 
-/// Acknowledgement indicator shared by the controller + team rows: green when the
-/// be-back is acknowledged, orange (pending) when it isn't — never red, which is
-/// reserved for genuine danger.
-struct AckIcon: View {
-    let acknowledged: Bool
+/// Whether a page is acknowledged, by shape as well as colour: an empty box while it waits,
+/// a check once all of it is acknowledged. A page whose time is acknowledged but whose
+/// position is new still waits; `PagePositionLabel` and the time say which half.
+struct AckMark: View {
+    let acknowledgement: Acknowledgement
+
     var body: some View {
-        Image(systemName: acknowledged ? "checkmark.circle.fill" : "clock.fill")
-            .foregroundColor(acknowledged ? .ackGreen : .pendingOrange)
-            .fontWeight(.semibold)
+        Image(systemName: acknowledgement == .all ? "checkmark" : "square")
+            .font(.title3.weight(.bold))
+            .foregroundColor(acknowledgement == .all ? .ackGreen : .pendingOrange)
+            .accessibilityLabel(acknowledgement.spoken)
+    }
+}
+
+extension Acknowledgement {
+    var spoken: String {
+        switch self {
+        case .nothing: return "Not acknowledged"
+        case .timeOnly: return "Time acknowledged, position new and not acknowledged"
+        case .all: return "Acknowledged"
+        }
+    }
+}
+
+/// The position a page is for. One that replaced a position the person had already
+/// acknowledged is marked "New", in a filled box.
+struct PagePositionLabel: View {
+    let position: String?
+    let isNew: Bool
+
+    var body: some View {
+        if isNew {
+            VStack(spacing: 0) {
+                Text(position ?? "No position").font(.title3.weight(.semibold))
+                Text("New").font(.caption.weight(.bold))
+            }
+            .shrinksToFit()
+            .padding(.horizontal, Spacing.xs)
+            .padding(.vertical, 2)
+            .foregroundColor(.onPending)
+            .background(Color.pendingOrange, in: RoundedRectangle(cornerRadius: Radius.chip))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(position ?? "No position"), new")
+        } else if let position {
+            Text(position).font(.title3.weight(.semibold))
+        } else {
+            Text("No position")
+                .font(.caption)
+                .foregroundColor(.quiet)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+        }
     }
 }

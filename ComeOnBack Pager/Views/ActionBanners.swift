@@ -2,9 +2,10 @@
 //  ActionBanners.swift
 //  ComeOnBack Pager
 //
-//  The one place the outcome of a write is reported: failed (red), accepted but not on the
-//  board yet, and, on the board only, the question a page raises about an unassigned plan
-//  (both orange). Also says when the board itself is old. Inline rather than alerts, because
+//  The one place the outcome of a write is reported: not sent or not known to be (a strong
+//  frame, no colour: red is kept for a late page), accepted but not on the board yet, and,
+//  on the board only, the question a page raises about an unassigned plan (both amber, for
+//  waiting). Also says when the board itself is old. Inline rather than alerts, because
 //  an alert raised by the board cannot appear over a full-screen cover and only one can show
 //  at a time.
 //
@@ -32,9 +33,10 @@ struct ActionBanners: View {
             if let date = pagingVM.outdatedBoardDate {
                 BannerStrip(
                     color: .pendingOrange, icon: "wifi.exclamationmark",
-                    title: "Board last updated \(pagingVM.clock.time(at: date).stringValue)",
-                    detail: (pagingVM.clock.timeOnThisIPad(at: date).map { "\($0.stringValue) on this iPad. " } ?? "")
-                        + "Others may have changed it since."
+                    title: Self.age(of: date, at: pagingVM.now()),
+                    detail: "Last update \(pagingVM.clock.time(at: date).stringValue)"
+                        + (pagingVM.clock.timeOnThisIPad(at: date).map { ", \($0.stringValue) on this iPad" } ?? "")
+                        + ". Others may have changed it since. Trying again."
                 ) { EmptyView() }
                 .padding(.horizontal, Spacing.lg)
                 .padding(.top, Spacing.sm)
@@ -46,9 +48,8 @@ struct ActionBanners: View {
                     failureBanner(failure)
                 }
                 if pagingVM.failures.count > visibleLimit {
-                    Text("\(pagingVM.failures.count - visibleLimit) more failed")
+                    Text("\(pagingVM.failures.count - visibleLimit) more not shown")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.red)
                 }
                 if !pagingVM.notYetOnBoard.isEmpty {
                     BannerStrip(
@@ -71,14 +72,14 @@ struct ActionBanners: View {
         let advice = pagingVM.advice(for: failure)
         let isOwn = ownActions.contains { $0.id == failure.id }
         return BannerStrip(
-            color: .red, icon: "exclamationmark.triangle.fill",
+            color: nil, icon: failure.outcomeUnknown ? "questionmark.circle.fill" : "exclamationmark.triangle.fill",
             title: failure.title,
             detail: "\(clockText(failure.date)) — \(failure.explanation(advice))"
         ) {
             if retrying {
                 ProgressView()
             } else if advice == .retry && !isOwn {
-                Button("Retry") {
+                Button(failure.action.sendsSomething ? "Send again" : "Try again") {
                     Task { await pagingVM.retry(failure) }
                 }
                 .buttonStyle(.bordered)
@@ -96,33 +97,36 @@ struct ActionBanners: View {
         }
     }
 
-    /// "10:05 AM", and in another zone "10:05 AM (11:05 AM on this iPad)".
+    /// "10:05", and in another zone "10:05 (11:05 on this iPad)".
     private func clockText(_ date: Date) -> String {
-        func text(in zone: TimeZone) -> String {
-            var style = Date.FormatStyle(date: .omitted, time: .shortened)
-            style.timeZone = zone
-            return date.formatted(style)
-        }
-        let time = text(in: pagingVM.clock.timeZone)
-        guard pagingVM.clock.timeOnThisIPad(at: date) != nil else { return time }
-        return "\(time) (\(text(in: NSTimeZone.default)) on this iPad)"
+        let time = pagingVM.clock.time(at: date).stringValue
+        guard let own = pagingVM.clock.timeOnThisIPad(at: date) else { return time }
+        return "\(time) (\(own.stringValue) on this iPad)"
+    }
+
+    /// "This board is 5 min old."
+    static func age(of date: Date, at now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(date)) / 60
+        return minutes < 1 ? "This board is not up to date" : "This board is \(minutes) min old"
     }
 
     private func planBanner(_ prompt: PlanPrompt) -> some View {
-        BannerStrip(
+        let plan = "\(prompt.plan.position) at \(displayTime(prompt.plan.time))"
+        return BannerStrip(
             color: .pendingOrange, icon: "calendar.badge.clock",
-            title: "Plan exists for \(prompt.plan.position)",
-            detail: "\(prompt.target.label) was just paged for \(prompt.plan.position), and an unassigned plan for "
-                + "\(prompt.plan.position) @ \(displayTime(prompt.plan.time)) exists. What should happen to the plan?"
+            title: "Is this the plan for \(plan)?",
+            detail: "\(prompt.target.label) was just paged for \(prompt.plan.position), and nobody is assigned "
+                + "to the plan for \(plan).",
+            buttonsBelow: true
         ) {
             // assign_team has no adopt path — linking is single-controller only.
             if case .controller(let controller) = prompt.target {
-                Button("Link the page to it") {
+                Button("Yes, link them") {
                     resolve(prompt, with: .adoptPlan(prompt.plan, by: controller, page: prompt.page))
                 }
             }
-            Button("Delete the plan", role: .destructive) { resolve(prompt, with: .cancelPlan(prompt.plan)) }
-            Button("Keep both") { resolve(prompt, with: nil) }
+            Button("No, delete the plan") { resolve(prompt, with: .cancelPlan(prompt.plan)) }
+            Button("No, the plan still needs someone") { resolve(prompt, with: nil) }
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
@@ -134,32 +138,57 @@ struct ActionBanners: View {
 }
 
 private struct BannerStrip<Buttons: View>: View {
-    let color: Color
+    /// Nil for something that was not sent or done: strong, but without a colour of its own.
+    let color: Color?
     let icon: String
     let title: String
     let detail: String
+    var buttonsBelow = false
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
-        HStack(spacing: Spacing.md) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundColor(color)
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            HStack(spacing: Spacing.md) {
+                Image(systemName: icon)
+                    .font(.title2)
+                    .foregroundColor(color ?? .primary)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(title).font(.headline)
-                Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(title).font(.headline)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.quiet)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !buttonsBelow { guarded(HStack(spacing: Spacing.md) { buttons }) }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            buttons
+            if buttonsBelow {
+                // Answers with whole sentences on them: side by side if they fit.
+                guarded(ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Spacing.lg) { buttons }
+                    VStack(alignment: .leading, spacing: Spacing.md) { buttons }
+                })
+            }
         }
         .padding(.horizontal, Spacing.md)
         .padding(.vertical, Spacing.sm)
-        .background(color.opacity(Color.roleTint), in: RoundedRectangle(cornerRadius: Radius.card))
+        .background(
+            (color ?? .primary).opacity(color == nil ? 0.08 : Color.roleTint),
+            in: RoundedRectangle(cornerRadius: Radius.card)
+        )
+        .overlay {
+            if color == nil {
+                RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Color.primary, lineWidth: 2)
+            }
+        }
+    }
+
+    /// The buttons appear where something else was a moment ago.
+    private func guarded(_ buttons: some View) -> some View {
+        buttons.ignoresEarlyTaps()
     }
 }
 
@@ -207,14 +236,32 @@ private struct ActionBannersModifier: ViewModifier {
     @EnvironmentObject var pagingVM: PagingViewModel
     let ownActions: [ConsoleAction]
     let onConfirmed: () -> Void
+    @State private var bannersHeight = 0
 
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
-            ActionBanners(ownActions: ownActions)
-            content
+            ActionBanners(ownActions: ownActions).reportingHeight(to: $bannersHeight)
+            // A banner that comes or goes moves everything below it.
+            content.ignoresEarlyTaps(restartingOn: bannersHeight)
         }
         .onReceive(pagingVM.confirmations) { action in
             if ownActions.contains(where: { $0.id == action.id }) { onConfirmed() }
         }
     }
+}
+
+extension View {
+    /// The height in whole points, for noticing that what lies below has moved.
+    func reportingHeight(to height: Binding<Int>) -> some View {
+        background(GeometryReader { proxy in
+            Color.clear.preference(key: HeightKey.self, value: Int(proxy.size.height.rounded()))
+        })
+        .onPreferenceChange(HeightKey.self) { height.wrappedValue = $0 }
+    }
+}
+
+private struct HeightKey: PreferenceKey {
+    static var defaultValue = 0
+    // The banners are several views side by side.
+    static func reduce(value: inout Int, nextValue: () -> Int) { value += nextValue() }
 }

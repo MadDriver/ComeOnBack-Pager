@@ -20,7 +20,7 @@ struct AvailableView: View {
             BoardSectionTitle(title: "Available", count: pagingVM.availableItems.count)
 
             if pagingVM.availableItems.isEmpty {
-                EmptyControllerView(message: "No one available")
+                EmptyControllerView(message: "Nobody available")
             } else {
                 BoardColumnHeader()
                 List {
@@ -45,6 +45,7 @@ struct AvailableView: View {
             } label: {
                 AvailableCellView(controller: controller, plan: plan)
             }
+            .accessibilityIdentifier("available.\(controller.initials)")
         case .team(let unit, let plan):
             NavigationLink {
                 PagingView(target: .team(unit))
