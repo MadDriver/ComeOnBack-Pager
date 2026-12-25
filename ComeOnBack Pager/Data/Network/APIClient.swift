@@ -13,11 +13,12 @@
 //    `Authorization: Bearer <token>` from `AuthManager`; when the access token is
 //    within `proactiveRefreshWindow` of `exp` we rotate first (single-flight) so the
 //    request rarely races a 401.
-//  - **401 refresh-retry-once.** A 401 whose envelope is `token_expired` (or an
-//    unrecognized code) triggers a single-flight `AuthManager` refresh and **one**
-//    retry (`allowRetry` guards against a refresh-then-still-401 loop).
-//    `token_invalid`/`token_missing`, or a refresh that reports `.loggedOut`, force
-//    re-enroll. Refresh itself is NOT reimplemented here.
+//  - **401 refresh-retry-once.** On any 401 the login is renewed (`AuthManager`'s
+//    single-flight refresh) and the request repeated, once. That includes
+//    `token_invalid`: a new token may be accepted where the old one wasn't. A write can
+//    be repeated, because the token is checked before anything is done. The workstation
+//    has to enroll again if the renewal is refused, or if the renewed login is refused
+//    as well. A renewal that fails for any other reason keeps the login.
 //  - **Choke point.** Non-401 errors decode the envelope once and map centrally:
 //    410 → `.upgradeRequired` (raises `AppLockState.upgradeRequired`); 403 → console
 //    revoked (the kill switch) → force re-enroll (mirrors the web console's "a 403
@@ -66,8 +67,10 @@ final class APIClient: @unchecked Sendable {
     /// Raise a terminal, app-wide lock (410 upgrade). Hops to the main actor in the
     /// app; records in tests.
     private let onLock: @Sendable (AppLockState) -> Void
-    /// Force re-enroll on an unrecoverable 401 or a revoked console (403).
-    private let onForceLogout: @Sendable () -> Void
+    /// Force re-enroll on an unrecoverable 401 or a revoked console (403). Gets the access
+    /// token that was refused, nil if there was none.
+    private let onForceLogout: @Sendable (String?) -> Void
+    private let now: @Sendable () -> Date
 
     // `@unchecked Sendable` is sound: every stored property is a `let` of a
     // concurrency-safe type (URL, URLSession, the `AuthManager` actor, `@Sendable`
@@ -78,13 +81,15 @@ final class APIClient: @unchecked Sendable {
         session: URLSession = .shared,
         auth: AccessTokenProviding,
         onLock: @escaping @Sendable (AppLockState) -> Void = { _ in },
-        onForceLogout: @escaping @Sendable () -> Void = {}
+        onForceLogout: @escaping @Sendable (String?) -> Void = { _ in },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.baseURL = baseURL
         self.session = session
         self.auth = auth
         self.onLock = onLock
         self.onForceLogout = onForceLogout
+        self.now = now
     }
 
     // MARK: - Console surface (all initials/team-explicit — the token has no identity)
@@ -246,21 +251,18 @@ final class APIClient: @unchecked Sendable {
         throw mapError(status: http.statusCode, data: data)
     }
 
-    /// Attach the Bearer token, proactively refresh near expiry, resolve the facility
-    /// from the token, execute, and on a 401 `token_expired` refresh + retry **once**.
+    /// Attach the Bearer token, proactively refresh near expiry, execute, and on a 401
+    /// refresh + retry **once**, a write only if it hasn't taken too long by then.
     /// Returns `(data, response)` for any status the caller must interpret (2xx, 304,
-    /// 4xx/5xx); only the 401 handshake is resolved here.
+    /// 4xx/5xx); only the 401 handshake and the end of a refused login are resolved here.
     private func perform(
         path: String,
         method: String,
         body: [String: Any]? = nil,
-        extraHeaders: [String: String] = [:],
-        allowRetry: Bool = true
+        extraHeaders: [String: String] = [:]
     ) async throws -> (Data, HTTPURLResponse) {
-        guard var token = await auth.currentAccessToken() else {
-            onForceLogout()
-            throw APIError.unauthorized
-        }
+        let started = now()
+        var token = try await currentToken()
 
         // Proactive refresh: rotate ahead of a near-expiry 401 (single-flight). A
         // transient failure keeps the stale token — the reactive 401 path handles it.
@@ -268,13 +270,67 @@ final class APIClient: @unchecked Sendable {
            expiry.timeIntervalSinceNow < APIConfig.proactiveRefreshWindow {
             switch await auth.validAccessToken(previous: token) {
             case .refreshed(let fresh): token = fresh
-            case .loggedOut: onForceLogout(); throw APIError.unauthorized
+            case .loggedOut: onForceLogout(token); throw APIError.unauthorized
             case .failed: break
             }
         }
 
+        var answer = try await execute(path: path, method: method, body: body, extraHeaders: extraHeaders, token: token)
+        if answer.1.statusCode == 401 {
+            token = try await renew(refused: token)
+            // By now another console may have undone what this write is about.
+            guard method == "GET" || now().timeIntervalSince(started) <= APIConfig.boardMaxAge else {
+                throw APIError.transient("No answer from the server, so nothing was sent.")
+            }
+            answer = try await execute(path: path, method: method, body: body, extraHeaders: extraHeaders, token: token)
+        }
+
+        let status = answer.1.statusCode
+        if status == 401 || status == 403 {
+            guard try await currentToken() == token else { throw Self.enrollmentChanged }
+            onForceLogout(token)
+        }
+        if status == 401 { throw APIError.unauthorized }
+        return answer
+    }
+
+    /// The workstation may have been enrolled again while a request was under way. The
+    /// request must neither go out for another console nor end its enrollment.
+    private static let enrollmentChanged = APIError.transient("Could not refresh session.")
+
+    private func currentToken() async throws -> String {
+        guard let token = await auth.currentAccessToken() else {
+            onForceLogout(nil)
+            throw APIError.unauthorized
+        }
+        return token
+    }
+
+    private func renew(refused token: String) async throws -> String {
+        switch await auth.validAccessToken(previous: token) {
+        case .refreshed(let fresh):
+            guard JWTDecoder.claims(from: token)?.subject == JWTDecoder.claims(from: fresh)?.subject else {
+                throw Self.enrollmentChanged
+            }
+            return fresh
+        case .loggedOut:
+            onForceLogout(token)
+            throw APIError.unauthorized
+        case .failed(let message):
+            throw APIError.transient(message)
+        }
+    }
+
+    /// Resolve the facility from the token and send the request once.
+    private func execute(
+        path: String,
+        method: String,
+        body: [String: Any]?,
+        extraHeaders: [String: String],
+        token: String
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let facility = facility(from: token) else {
-            onForceLogout()
+            onForceLogout(token)
             throw APIError.unauthorized
         }
 
@@ -283,58 +339,21 @@ final class APIClient: @unchecked Sendable {
             body: body, token: token, extraHeaders: extraHeaders
         )
 
-        let data: Data
-        let http: HTTPURLResponse
-        do {
-            let (responseData, response) = try await session.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else { throw APIError.transport }
-            data = responseData
-            http = httpResponse
-        } catch let error as APIError {
-            throw error
-        } catch {
-            throw APIError.transport
-        }
-
-        if http.statusCode == 401 {
-            let code = APIErrorEnvelope.code(from: data)
-            // A structurally bad/absent token never becomes valid by retrying.
-            if code == "token_invalid" || code == "token_missing" {
-                onForceLogout()
-                throw APIError.unauthorized
-            }
-            guard allowRetry else {
-                onForceLogout()
-                throw APIError.unauthorized
-            }
-            switch await auth.validAccessToken(previous: token) {
-            case .refreshed:
-                return try await perform(
-                    path: path, method: method, body: body,
-                    extraHeaders: extraHeaders, allowRetry: false
-                )
-            case .loggedOut:
-                onForceLogout()
-                throw APIError.unauthorized
-            case .failed(let message):
-                throw APIError.transient(message)
-            }
-        }
-
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse else { throw APIError.transport }
         return (data, http)
     }
 
     // MARK: - Choke point
 
     /// Decode the envelope once, raise any terminal side effect, and return the typed
-    /// error. 410 → upgrade lock; 403 → console revoked → force re-enroll.
+    /// error. 410 → upgrade lock; a 403 has already ended the login in `perform`.
     private func mapError(status: Int, data: Data) -> APIError {
         let body = APIErrorEnvelope.body(from: data)
         let code = body?.code
         let message = body?.message
 
         if status == 410 { onLock(.upgradeRequired) }
-        if status == 403 { onForceLogout() }
 
         switch status {
         case 403: return .forbidden(code: code, message: message)

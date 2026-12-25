@@ -15,6 +15,8 @@
 import Foundation
 
 struct AuthClaims: Equatable {
+    /// The account the token was issued to.
+    let subject: String?
     let facilityId: String?
     let initials: String?
     let empid: Int?
@@ -38,6 +40,7 @@ enum JWTDecoder {
         else { return nil }
 
         return AuthClaims(
+            subject: dto.sub,
             facilityId: dto.facility_id,
             initials: dto.initials,
             empid: dto.empid,
@@ -49,6 +52,7 @@ enum JWTDecoder {
     // Snake_case wire keys; `ignoreUnknownKeys` is implicit in Swift's Codable
     // (unlisted keys are skipped), so extra atcauth claims (aud/iss/…) are tolerated.
     private struct ClaimsDTO: Decodable {
+        let sub: String?
         let facility_id: String?
         let initials: String?
         let empid: Int?

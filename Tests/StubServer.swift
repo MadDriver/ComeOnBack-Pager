@@ -16,6 +16,7 @@ struct RecordedRequest: Equatable {
     let body: NSDictionary
     let ifNoneMatch: String?
     let timeout: TimeInterval
+    let token: String?
 
     /// "POST controllers/AB/beback"
     var line: String { "\(method) \(path)" }
@@ -39,6 +40,8 @@ final class StubServer: @unchecked Sendable {
     private var gate: DispatchSemaphore?
     private var boardGateValue: DispatchSemaphore?
     private var writeHook: (@Sendable () -> Void)?
+    private var refusedTokens: [String: StubResponse] = [:]
+    private var refusalHook: (@Sendable (RecordedRequest) -> Void)?
 
     /// The answer to `GET /api/v3/TST`.
     var board: StubResponse {
@@ -69,11 +72,27 @@ final class StubServer: @unchecked Sendable {
         set { lock.withLock { writeHook = newValue } }
     }
 
+    /// The answers to requests with these tokens, given before anything is carried out.
+    var refusals: [String: StubResponse] {
+        get { lock.withLock { refusedTokens } }
+        set { lock.withLock { refusedTokens = newValue } }
+    }
+    /// Runs before a refusal is sent, for what happens while the request is under way.
+    var onRefusal: (@Sendable (RecordedRequest) -> Void)? {
+        get { lock.withLock { refusalHook } }
+        set { lock.withLock { refusalHook = newValue } }
+    }
+
     var requests: [RecordedRequest] { lock.withLock { recorded } }
     var writes: [RecordedRequest] { requests.filter { !$0.path.isEmpty } }
     var boardFetches: [RecordedRequest] { requests.filter { $0.path.isEmpty } }
 
     fileprivate func answer(_ request: RecordedRequest) -> StubResponse {
+        if let refusal = request.token.flatMap({ refusals[$0] }) {
+            lock.withLock { recorded.append(request) }
+            onRefusal?(request)
+            return refusal
+        }
         if request.path.isEmpty {
             let (response, gate) = lock.withLock {
                 recorded.append(request)
@@ -93,19 +112,26 @@ final class StubServer: @unchecked Sendable {
 
     func makeClient(
         auth: AccessTokenProviding = StubTokens(),
-        onForceLogout: @escaping @Sendable () -> Void = {}
+        onForceLogout: @escaping @Sendable () -> Void = {},
+        now: @escaping @Sendable () -> Date = { Date() }
     ) -> APIClient {
+        let host = UUID().uuidString.lowercased() + ".test"
+        return APIClient(
+            baseURL: URL(string: "https://\(host)")!,
+            session: makeSession(host: host),
+            auth: auth,
+            onForceLogout: { _ in onForceLogout() },
+            now: now
+        )
+    }
+
+    /// A session in which this server answers for `host`.
+    func makeSession(host: String) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         // The protocol class is instantiated by URLSession, so the server is found by host.
-        let host = UUID().uuidString.lowercased() + ".test"
         StubProtocol.register(self, host: host)
-        return APIClient(
-            baseURL: URL(string: "https://\(host)")!,
-            session: URLSession(configuration: configuration),
-            auth: auth,
-            onForceLogout: onForceLogout
-        )
+        return URLSession(configuration: configuration)
     }
 }
 
@@ -125,14 +151,17 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         let server = Self.lock.withLock { Self.servers[url.host!]! }
         let prefix = "/api/v3/TST"
-        let path = String(url.path.dropFirst(prefix.count).drop { $0 == "/" })
+        let path = url.path.hasPrefix(prefix)
+            ? String(url.path.dropFirst(prefix.count).drop { $0 == "/" })
+            : url.path
         let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(of: request))) as? NSDictionary
         let recorded = RecordedRequest(
             method: request.httpMethod ?? "",
             path: path,
             body: body ?? [:],
             ifNoneMatch: request.value(forHTTPHeaderField: "If-None-Match"),
-            timeout: request.timeoutInterval
+            timeout: request.timeoutInterval,
+            token: request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) }
         )
 
         // Off URLSession's loading thread, because a gated answer blocks.
@@ -169,14 +198,16 @@ final class StubProtocol: URLProtocol {
 struct StubTokens: AccessTokenProviding {
     var refresh: TokenRefreshResult = .failed(message: "No refresh in this test.")
 
-    static let token: String = {
-        let expiry = Int(Date().timeIntervalSince1970) + 3600
-        let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry)}"#.utf8).base64EncodedString()
+    static let token = make("1")
+
+    static func make(_ id: String, account: String = "1", expiresIn: Int = 3600) -> String {
+        let expiry = Int(Date().timeIntervalSince1970) + expiresIn
+        let payload = Data(#"{"roles":["console:TST"],"exp":\#(expiry),"jti":"\#(id)","sub":"\#(account)"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         return "e30.\(payload).sig"
-    }()
+    }
 
     func currentAccessToken() async -> String? { Self.token }
     func validAccessToken(previous: String?) async -> TokenRefreshResult { refresh }

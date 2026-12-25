@@ -21,16 +21,15 @@ struct RawTokens: Equatable {
 
 /// Failures from the token endpoint, classified for the refresh state machine.
 enum OAuthError: Error, Equatable {
-    /// `invalid_grant` — the refresh chain is dead; the user must re-login.
-    case invalidGrant
+    /// The sign-in server has decided, and asking again won't change it; the user must
+    /// enroll again.
+    case refused
     /// Transient connectivity failure; safe to retry later (tokens left intact).
     case network
-    /// Non-2xx that isn't `invalid_grant`.
+    /// Any other non-2xx. It may pass, so the tokens are left intact.
     case server(status: Int)
     /// 2xx whose body was missing/undecodable or lacked an access token.
     case malformedResponse
-
-    var isInvalidGrant: Bool { self == .invalidGrant }
 }
 
 protocol OAuthTokenClient: Sendable {
@@ -66,7 +65,7 @@ final class URLSessionOAuthClient: OAuthTokenClient, @unchecked Sendable {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": OAuthConfig.clientID,
-        ])
+        ], timeout: APIConfig.requestTimeout) // a request is waiting for it
     }
 
     func revoke(refreshToken: String) async throws {
@@ -84,8 +83,10 @@ final class URLSessionOAuthClient: OAuthTokenClient, @unchecked Sendable {
 
     // MARK: - Token endpoint
 
-    private func tokenRequest(_ params: [String: String]) async throws -> RawTokens {
-        var request = URLRequest(url: OAuthConfig.tokenEndpoint)
+    private static let finalRefusals = ["invalid_grant", "invalid_client", "access_denied", "unauthorized_client"]
+
+    private func tokenRequest(_ params: [String: String], timeout: TimeInterval = 60) async throws -> RawTokens {
+        var request = URLRequest(url: OAuthConfig.tokenEndpoint, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -102,11 +103,12 @@ final class URLSessionOAuthClient: OAuthTokenClient, @unchecked Sendable {
         guard let http = response as? HTTPURLResponse else { throw OAuthError.malformedResponse }
 
         guard (200..<300).contains(http.statusCode) else {
-            // OAuth2 error body: {"error": "invalid_grant", ...}. A dead/rotated
-            // refresh chain is `invalid_grant`.
-            if let err = try? JSONDecoder().decode(TokenErrorDTO.self, from: data),
-               err.error == "invalid_grant" {
-                throw OAuthError.invalidGrant
+            // OAuth2 error body: {"error": "invalid_grant", ...}. RFC 6749 refuses with 400
+            // or 401. Under any other status it's a fault, or a proxy's answer.
+            if [400, 401].contains(http.statusCode),
+               let code = (try? JSONDecoder().decode(TokenErrorDTO.self, from: data))?.error,
+               Self.finalRefusals.contains(code) {
+                throw OAuthError.refused
             }
             throw OAuthError.server(status: http.statusCode)
         }

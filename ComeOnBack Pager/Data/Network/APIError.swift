@@ -105,8 +105,6 @@ struct APIErrorEnvelope: Decodable, Equatable {
         else { return nil }
         return envelope.error
     }
-
-    static func code(from data: Data) -> String? { body(from: data)?.code }
 }
 
 /// Terminal, app-wide blocking state raised by the network choke point. `.none` is

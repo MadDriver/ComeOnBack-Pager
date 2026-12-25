@@ -246,7 +246,7 @@ final class FailureHandlingTests: XCTestCase {
 
     func testForcedLogoutExplainsItselfOnTheEnrollmentScreen() async {
         let store = SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore()))
-        await store.forceLoggedOut()
+        await store.forceLoggedOut(refused: nil)
         XCTAssertEqual(store.session, .loggedOut)
         XCTAssertNotNil(store.loginError)
     }
