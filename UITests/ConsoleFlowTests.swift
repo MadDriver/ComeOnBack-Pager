@@ -189,6 +189,7 @@ final class ConsoleFlowTests: XCTestCase {
         server.board = .offline
         server.write = .offline
         expectText(containing: "This board is")
+        pause(0.6) // The notice moves the form, and right after that the form takes no taps.
         app.buttons["Page"].tap()
         expectText(containing: "so nothing was sent")
         XCTAssertEqual(server.writes.map(\.line), [])
