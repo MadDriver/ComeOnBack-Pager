@@ -114,17 +114,22 @@ final class StubServer: @unchecked Sendable {
         auth: AccessTokenProviding = StubTokens(),
         onForceLogout: @escaping @Sendable () -> Void = {}
     ) -> APIClient {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [StubProtocol.self]
-        // The protocol class is instantiated by URLSession, so the server is found by host.
         let host = UUID().uuidString.lowercased() + ".test"
-        StubProtocol.register(self, host: host)
         return APIClient(
             baseURL: URL(string: "https://\(host)")!,
-            session: URLSession(configuration: configuration),
+            session: makeSession(host: host),
             auth: auth,
             onForceLogout: onForceLogout
         )
+    }
+
+    /// A session in which this server answers for `host`.
+    func makeSession(host: String) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        // The protocol class is instantiated by URLSession, so the server is found by host.
+        StubProtocol.register(self, host: host)
+        return URLSession(configuration: configuration)
     }
 }
 
@@ -144,7 +149,9 @@ final class StubProtocol: URLProtocol {
         let url = request.url!
         let server = Self.lock.withLock { Self.servers[url.host!]! }
         let prefix = "/api/v3/TST"
-        let path = String(url.path.dropFirst(prefix.count).drop { $0 == "/" })
+        let path = url.path.hasPrefix(prefix)
+            ? String(url.path.dropFirst(prefix.count).drop { $0 == "/" })
+            : url.path
         let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(of: request))) as? NSDictionary
         let recorded = RecordedRequest(
             method: request.httpMethod ?? "",

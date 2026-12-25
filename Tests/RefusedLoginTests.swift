@@ -81,7 +81,7 @@ final class RefusedLoginTests: XCTestCase {
 
     func testALoginThatWillNotBeRenewedIsSignedOut() async {
         server.refusals = [old: unknown]
-        signIn.answer = .failure(.invalidGrant)
+        signIn.answer = .failure(.refused)
 
         let sent = await pageCD()
 
@@ -105,6 +105,51 @@ final class RefusedLoginTests: XCTestCase {
             XCTAssertEqual(signedOut.count, 0, "\(reason)")
             let failure = try XCTUnwrap(viewModel.failures.first, "\(reason)")
             XCTAssertFalse(failure.outcomeUnknown, "It was refused, so it did not go out. \(reason)")
+        }
+    }
+
+    // MARK: - Which answers to a renewal end the enrollment
+
+    /// The real sign-in client reads the answer here.
+    private func renewal(answeredWith answer: StubResponse) async throws -> TokenRefreshResult {
+        try store.save(StoredTokens(accessToken: old, refreshToken: "R1"))
+        let signInServer = StubServer()
+        signInServer.write = answer
+        let session = signInServer.makeSession(host: OAuthConfig.tokenEndpoint.host!)
+        let result = await AuthManager(oauth: URLSessionOAuthClient(session: session), store: store)
+            .validAccessToken(previous: old)
+        XCTAssertEqual(signInServer.requests.count, 1)
+        return result
+    }
+
+    private func refusal(_ code: String) -> String { #"{"error":"\#(code)","error_description":"x"}"# }
+
+    func testEveryFinalRefusalOfARenewalEndsTheEnrollment() async throws {
+        for status in [400, 401] {
+            for code in ["invalid_grant", "invalid_client", "access_denied", "unauthorized_client"] {
+                let result = try await renewal(answeredWith: .http(status, refusal(code)))
+                guard case .loggedOut = result else { XCTFail("\(status) \(code): \(result)"); continue }
+                XCTAssertNil(try store.load(), "\(status) \(code)")
+            }
+        }
+    }
+
+    /// Not even a proxy that says "access denied", or a server that breaks while it refuses.
+    func testNoOtherAnswerToARenewalEndsTheEnrollment() async throws {
+        let page = "<html><body>access_denied</body></html>"
+        let answers: [StubResponse] = [
+            .http(400, refusal("server_error")), .http(400, refusal("temporarily_unavailable")),
+            .http(400, page), .http(400, ""), .http(401, page), .http(403, page),
+            .http(403, refusal("access_denied")), .http(404, page), .http(429, refusal("access_denied")),
+            .http(429, refusal("rate_limited")), .http(500, refusal("server_error")),
+            .http(500, refusal("invalid_grant")), .http(502, page),
+            .http(503, refusal("temporarily_unavailable")), .http(503, "busy"), .http(200, page),
+            .http(200, "{}"), .http(200, refusal("invalid_grant")), .offline,
+        ]
+        for answer in answers {
+            let result = try await renewal(answeredWith: answer)
+            guard case .failed = result else { XCTFail("\(answer): \(result)"); continue }
+            XCTAssertEqual(try store.load()?.refreshToken, "R1", "\(answer)")
         }
     }
 
@@ -180,7 +225,7 @@ final class RefusedLoginTests: XCTestCase {
 
     func testARenewalThatOutlivesItsEnrollmentLeavesTheNextOneAlone() async throws {
         let renewed = signIn.answer
-        for answer in [renewed, .failure(.invalidGrant)] {
+        for answer in [renewed, .failure(.refused)] {
             try store.save(StoredTokens(accessToken: old, refreshToken: "R1"))
             signIn.answer = answer
             signIn.enrollment = RawTokens(accessToken: next.accessToken, refreshToken: next.refreshToken, expiresIn: 3600)

@@ -45,7 +45,7 @@ final class SessionStore: ObservableObject {
             self.auth = auth
         } else {
             // Wire the actor's "chain died" callback back to the published state so a
-            // background refresh that hits `invalid_grant` drops the UI to enrollment
+            // background refresh that is refused drops the UI to enrollment
             // without an explicit logout. A Sendable box lets the closure capture
             // `self` only after init completes (Swift-6-safe).
             let box = InvalidationCallbackBox()

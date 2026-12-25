@@ -28,7 +28,7 @@ import Foundation
 actor AuthManager {
     private let oauth: OAuthTokenClient
     private let store: TokenStoring
-    /// Invoked (best-effort) when a refresh clears the tokens on `invalid_grant`, so
+    /// Invoked (best-effort) when a refresh clears the tokens because it was refused, so
     /// the `@MainActor` `SessionStore` can drop to `.loggedOut` even when the refresh
     /// was triggered deep in the network layer rather than by an explicit logout.
     private let onInvalidated: (@Sendable () -> Void)?
@@ -151,7 +151,7 @@ actor AuthManager {
             raw = try await oauth.refresh(refreshToken: current.refreshToken)
         } catch where generation != started {
             throw RefreshFailure.enrollmentChanged
-        } catch let error as OAuthError where error.isInvalidGrant {
+        } catch let error as OAuthError where error == .refused {
             try? store.clear()
             onInvalidated?()
             throw RefreshFailure.loggedOut
