@@ -152,6 +152,21 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertTrue(reachesARow(at: notice), "Nothing lies behind the notice, so this shows nothing")
     }
 
+    // MARK: - Time on break
+
+    func testWhoeverIsAvailableShowsTheirTimeOnBreak() async throws {
+        server.board = Invented.quiet(at: now)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        await viewModel.refresh()
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), text: size)
+            let text = try await stage.buttons().text
+            for words in ["On break 55m", "On break 48m"] {
+                XCTAssertTrue(text.contains(words), "\(size): no \(words) in: \(text)")
+            }
+        }
+    }
+
     // MARK: - The 13 inch iPad
 
     /// Larger while everyone fits; with 13 rows on position and 12 available, the usual

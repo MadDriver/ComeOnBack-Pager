@@ -25,25 +25,21 @@ struct TeamCellView: View {
             TeamLabel(unit: unit)
                 .controllerColumn()
 
-            ZStack {
-                if let beBack = unit.beBack {
-                    RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack),
-                                    acknowledgedAlone: unit.acknowledgement == .timeOnly)
-                }
-            }
-            .frame(width: BoardColumns.time * scale)
+            if let beBack = unit.beBack {
+                RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack),
+                                acknowledgedAlone: unit.acknowledgement == .timeOnly)
+                    .frame(width: BoardColumns.time * scale)
 
-            ZStack {
-                if let beBack = unit.beBack {
-                    PagePositionLabel(position: beBack.forPosition, isNew: unit.acknowledgement == .timeOnly)
-                }
-            }
-            .frame(width: BoardColumns.position * scale)
+                PagePositionLabel(position: beBack.forPosition, isNew: unit.acknowledgement == .timeOnly)
+                    .frame(width: BoardColumns.position * scale)
 
-            ZStack {
-                if let plan { PlanBadge(position: plan.position) }
+                ZStack {
+                    if let plan { PlanBadge(position: plan.position) }
+                }
+                .frame(width: BoardColumns.plan * scale, alignment: .leading)
+            } else {
+                TimeOnBreak(controller: unit.ojti)
             }
-            .frame(width: BoardColumns.plan * scale, alignment: .leading)
 
             ZStack {
                 if unit.beBack != nil {
