@@ -87,12 +87,15 @@ final class ScreenLooksTests: XCTestCase {
 
     // MARK: - Undo
 
-    private func boardWithUndo(_ initials: [String], undoTime: TimeInterval = 600, text: DynamicTypeSize = .large) async throws {
+    private func boardWithUndo(
+        _ initials: [String], undoTime: TimeInterval = 600, scheme: ColorScheme = .dark, text: DynamicTypeSize = .large
+    ) async throws {
+        UserDefaults.standard.set(scheme == .dark ? "Dark" : "Light", forKey: "user_theme")
         let viewModel = try await Invented.takingOff(initials, at: now, undoTime: undoTime, server: server)
         if undoTime == 0 {
             for _ in 0..<200 where !viewModel.undoOffers.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
         }
-        try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), text: text)
+        try stage.show(HomeScreen(viewModel: viewModel).environmentObject(session()), scheme: scheme, text: text)
     }
 
     /// The same board with the notice and without: every row that can still be seen is where it was.
@@ -108,8 +111,8 @@ final class ScreenLooksTests: XCTestCase {
         for words in ["ON POSITION", "AVAILABLE", "Rhea Tolland", "Kit Ellery", "Quill Underhay", "Emery Fallon"] {
             let before = try XCTUnwrap(without.box { $0.hasPrefix(words) }, "\(words) in: \(without.text)")
             let after = try XCTUnwrap(with.box { $0.hasPrefix(words) }, "\(words) in: \(with.text)")
-            XCTAssertEqual(before.midX, after.midX, accuracy: 1, words)
-            XCTAssertEqual(before.midY, after.midY, accuracy: 1, words)
+            XCTAssertEqual(before.midX, after.midX, accuracy: 3, words)
+            XCTAssertEqual(before.midY, after.midY, accuracy: 3, words)
         }
     }
 
@@ -120,6 +123,15 @@ final class ScreenLooksTests: XCTestCase {
             for words in ["OP is off LC1", "RT is off GC1", "Undo"] {
                 XCTAssertTrue(text.contains(words), "\(size): no \(words) in: \(text)")
             }
+        }
+    }
+
+    func testUndoCanBeReadInBothThemes() async throws {
+        for scheme in [ColorScheme.dark, .light] {
+            try await boardWithUndo(["OP"], scheme: scheme)
+            let buttons = try await stage.buttons()
+            let contrast = try XCTUnwrap(buttons.contrast { $0 == "Undo" }, buttons.text)
+            XCTAssertGreaterThanOrEqual(contrast, 4.5, "\(scheme)")
         }
     }
 

@@ -33,7 +33,7 @@ struct UndoNotices: View {
                 ProgressView()
             } else {
                 Button("Undo") { Task { await pagingVM.undo(offer) } }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.main)
                     .controlSize(.large)
                     .accessibilityLabel("Undo: \(offer.action.summary)")
             }
