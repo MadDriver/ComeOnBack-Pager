@@ -105,6 +105,11 @@ final class ScreenPictureTests: XCTestCase {
             try await stage.keep("board-undo-time-\(scheme == .dark ? "dark" : "light")-1024")
         }
         try await show(["OP"], "board-undo-light-1024", scheme: .light)
+        let split = try await Invented.splittingOnLC2(at: now, server: server)
+        UserDefaults.standard.set("Dark", forKey: "user_theme")
+        try stage.show(HomeScreen(viewModel: split)
+            .environmentObject(SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore()))))
+        try await stage.keep("board-undo-split-dark-1024")
         try await show(["OP", "RT"], "board-undo-two-dark-1024")
         try await show(["OP", "RT"], "board-undo-two-light-1024", scheme: .light)
         try await show(["OP"], "board-undo-dark-1376", on: .largest)
@@ -386,6 +391,29 @@ enum Invented {
             await viewModel.refresh()
             server.onWrite = nil
         }
+        return viewModel
+    }
+
+    /// `main` after MW and GH were split, which took GH off LC2.
+    @MainActor
+    static func splittingOnLC2(at now: Date, server: StubServer) async throws -> PagingViewModel {
+        server.board = main(at: now)
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { now }, undoTime: 600)
+        await viewModel.refresh()
+        guard case .http(let status, let json, _) = server.board else { throw XCTSkip("unreachable") }
+        let after = json
+            .replacingOccurrences(
+                of: person("GH", "Gideon Harrow", "ON_POSITION", minutes: 25, at: now, on: "LC2"),
+                with: person("GH", "Gideon Harrow", "AVAILABLE", minutes: 0, at: now)
+            )
+            .replacingOccurrences(of: "," + BoardJSON.team(4, "MW", "GH"), with: "")
+        server.write = .http(200, #"{"seen":{"people":{"MW":"MW-ON_POSITION","GH":"GH-AVAILABLE"}}}"#)
+        server.onWrite = { [server] in server.board = .http(status, after) }
+        await viewModel.perform(.splitTeam(try XCTUnwrap(viewModel.teamUnits.first { $0.id == 4 })))
+        await viewModel.refresh()
+        server.onWrite = nil
+        server.write = .ok
+        XCTAssertEqual(viewModel.undoOffers.map(\.off.title), ["GH is off LC2"])
         return viewModel
     }
 

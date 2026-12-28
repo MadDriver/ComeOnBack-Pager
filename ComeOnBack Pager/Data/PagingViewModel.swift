@@ -50,7 +50,8 @@ final class PagingViewModel: ObservableObject {
     /// Those already tapped: they stay until their answer is there.
     private var undoing: Set<UUID> = []
     private var awaitingBoard: [ConsoleAction] = []
-    /// What the server answered to a move off position, by action, until `offerUndo` takes it.
+    /// What the server answered to a move off position or a split, by action, until `offerUndo`
+    /// takes it.
     private var revsOnceOff: [String: [String: String]] = [:]
 
     // Fetches are numbered in the order they start. One that started before the latest
@@ -447,12 +448,9 @@ final class PagingViewModel: ObservableObject {
 
     private func offerUndo(of action: ConsoleAction, from before: Facility?) {
         let revs = revsOnceOff.removeValue(forKey: action.id)
-        // None for a split that took the trainee off: back on with their time and back in the team
-        // are two writes, and if only the first got through they would work there without a team.
-        guard case .moveOffPosition(let target) = action, let before,
-              var off = OffPosition(target, on: before, revs: revs) else { return }
+        guard let before, var off = offPosition(after: action, from: before, revs: revs) else { return }
         // They were off already, so it was somebody else, and perhaps from another position.
-        if let revs, !target.members.allSatisfy({ revs[$0.initials] != nil }) { return }
+        if let revs, !off.was.members.allSatisfy({ revs[$0.initials] != nil }) { return }
         if let facility { off.settle(on: facility) }
         let offer = UndoOffer(off: off)
         undoOffers.insert(offer, at: 0)
@@ -460,6 +458,14 @@ final class PagingViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64((undoTime ?? Self.standardUndoTime) * 1_000_000_000))
             guard !undoing.contains(offer.id) else { return } // `undo` takes it away
             undoOffers.removeAll { $0.id == offer.id }
+        }
+    }
+
+    private func offPosition(after action: ConsoleAction, from before: Facility, revs: [String: String]?) -> OffPosition? {
+        switch action {
+        case .moveOffPosition(let target): return OffPosition(target, on: before, revs: revs)
+        case .splitTeam(let unit): return OffPosition(splitting: unit, on: before, revs: revs)
+        default: return nil
         }
     }
 
@@ -630,6 +636,14 @@ final class PagingViewModel: ObservableObject {
             switch off.was {
             case .controller(let controller):
                 try await api.moveOnPosition(initials: controller.initials, position: off.position, seen: seen, since: controller.atTime)
+            case .team(let unit) where off.wasSplit:
+                // One write puts the trainee where the instructor is and makes them a team, so
+                // neither can come back without the other.
+                let team = try await api.createTeam(ojti: unit.ojti.initials, trainee: unit.trainee.initials, seen: seen)
+                // If only this fails they are back all the same, and `noteRestartedTime` says it.
+                if let team, let since = unit.trainee.atTime {
+                    try? await api.changeTeamSince(id: team.id, since: [unit.trainee.initials: since], seen: team.seen.people)
+                }
             case .team(let unit):
                 let since = [unit.ojti, unit.trainee].reduce(into: [:]) { $0[$1.initials] = $1.atTime }
                 try await api.moveTeamOnPosition(id: unit.id, position: off.position, seen: seen, since: since)
@@ -642,7 +656,7 @@ final class PagingViewModel: ObservableObject {
             try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
         case .splitTeam(let unit):
             // Moves the trainee too, so refused if either of them has changed by now.
-            try await api.splitTeam(id: unit.id, seen: revs(of: [unit.ojti, unit.trainee]))
+            revsOnceOff[action.id] = try await api.splitTeam(id: unit.id, seen: revs(of: [unit.ojti, unit.trainee]))
         case .createPlan(let position, let time, _, _, let overwrite, _):
             try await api.createPlanned(position: position, time: time, overwrite: overwrite)
         case .assignPlan(let plan, .controller(let controller)):

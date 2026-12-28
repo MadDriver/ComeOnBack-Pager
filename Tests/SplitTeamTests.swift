@@ -3,8 +3,8 @@
 //  ComeOnBackPagerTests
 //
 //  Splitting a team also takes the trainee off position or cancels their page. The button says
-//  so beforehand, a board that is out of date splits nobody, and nothing is claimed that the
-//  server didn't do.
+//  so beforehand, a board that is out of date splits nobody, Undo restores all of it or says
+//  why not, and nothing is claimed that the server didn't do.
 //
 
 import XCTest
@@ -88,7 +88,6 @@ final class SplitTeamTests: XCTestCase {
         XCTAssertTrue(done)
         XCTAssertEqual(server.writes.map(\.line), ["DELETE teams/3"])
         XCTAssertEqual(server.writes.last?.body, ["seen": ["people": ["WM": "wm-on", "HD": "hd-on"]]])
-        XCTAssertEqual(viewModel.undoOffers, [], "Undo could restore only one of the two")
     }
 
     /// Another console paged the trainee, and this one still shows them on LC2.
@@ -132,6 +131,143 @@ final class SplitTeamTests: XCTestCase {
         XCTAssertFalse(done)
         XCTAssertEqual(server.writes, [])
         XCTAssertEqual(try explanation(), "Nothing was sent. WM has since signed out. Check before doing anything more.")
+    }
+
+    // MARK: - Undo
+
+    private let bothAfter = StubResponse.http(200, #"{"message":"Team split.","seen":{"people":{"WM":"wm-on","HD":"hd-off"}}}"#)
+    private let teamAgain = StubResponse.http(
+        201, #"{"id":9,"ojti":"WM","trainee":"HD","seen":{"people":{"WM":"wm-again","HD":"hd-again"}}}"#
+    )
+    private let teamNine = BoardJSON.team(9, "WM", "HD")
+
+    /// WM and HD are split on LC2, and the board shows HD available.
+    private func splitOnLC2(answer: StubResponse? = nil) async throws {
+        let unit = try await unit(wmOn, hdOn)
+        let after = board(wmOn, hdOff)
+        server.write = answer ?? bothAfter
+        server.onWrite = { [server] in server!.board = after }
+        await viewModel.perform(.splitTeam(unit))
+        await viewModel.refresh()
+        XCTAssertEqual(status("HD"), .AVAILABLE)
+        server.onWrite = nil
+    }
+
+    private func onlyOffer(line: UInt = #line) throws -> UndoOffer {
+        XCTAssertEqual(viewModel.undoOffers.count, 1, line: line)
+        return try XCTUnwrap(viewModel.undoOffers.first, line: line)
+    }
+
+    /// The first write restores team and position together, the second only their time.
+    func testUndoRestoresTheTeamThePositionAndTheTime() async throws {
+        try await splitOnLC2()
+        let offer = try onlyOffer()
+        XCTAssertEqual(offer.off.title, "HD is off LC2")
+        XCTAssertEqual(offer.action.summary, "Put HD back on LC2 with WM")
+
+        server.write = teamAgain
+        let back = board(wmOn, hdOn, teams: [teamNine])
+        server.onWrite = { [server] in server!.board = back }
+        await viewModel.undo(offer)
+        await viewModel.refresh()
+
+        XCTAssertEqual(server.writes.map(\.line), ["DELETE teams/3", "POST teams", "POST teams/9/since"])
+        XCTAssertEqual(server.writes[1].body, ["ojti": "WM", "trainee": "HD", "seen": ["people": ["WM": "wm-on", "HD": "hd-off"]]])
+        XCTAssertEqual(server.writes[2].body, [
+            "since": ["HD": "2026-01-01T10:00:00Z"], "seen": ["people": ["WM": "wm-again", "HD": "hd-again"]],
+        ])
+        XCTAssertEqual(status("HD"), .ON_POSITION)
+        XCTAssertEqual(viewModel.teamUnits.map(\.id), [9])
+        XCTAssertEqual(viewModel.undoOffers, [])
+        XCTAssertEqual(viewModel.failures, [])
+        XCTAssertEqual(viewModel.restartedTimes, [])
+    }
+
+    func testIfOnlyTheTimeIsLostThatIsSaid() async throws {
+        try await splitOnLC2()
+        server.write = teamAgain
+        let back = board(wmOn, BoardJSON.controller("HD", "ON_POSITION", on: "LC2", minute: 31, rev: "hd-again"), teams: [teamNine])
+        server.onWrite = { [server] in
+            server!.board = back
+            if server!.writes.count == 2 { server!.write = .offline } // the third
+        }
+        await viewModel.undo(try onlyOffer())
+        await viewModel.refresh()
+        XCTAssertEqual(server.writes.count, 3)
+        XCTAssertEqual(viewModel.failures, [])
+        XCTAssertEqual(viewModel.restartedTimes.map(\.title), ["HD is back on LC2"])
+        XCTAssertEqual(viewModel.restartedTimes.map(\.detail), ["The time on LC2 started again."])
+    }
+
+    /// Above all a page to the instructor: pairing would page the trainee too.
+    func testUndoOfASplitNeverOverwritesWhatSomebodyElseDid() async throws {
+        let wmOnLC1 = BoardJSON.controller("WM", "ON_POSITION", on: "LC1", minute: 31, rev: "wm-later")
+        let wmLater = BoardJSON.controller("WM", "PAGED_BACK", page: "10:20", for: "GC1", minute: 31, rev: "wm-later")
+        let hdLater = BoardJSON.controller("HD", "PAGED_BACK", page: "10:20", for: "GC1", minute: 30, rev: "hd-later")
+        let cd = BoardJSON.controller("CD", "ON_POSITION", on: "LC2", minute: 31)
+        let cases: [(StubResponse, String)] = [
+            (board(wmLater, hdOff), "WM has since been paged for 10:20 GC1"),
+            (board(wmOnLC1, hdOff), "WM has changed since"),
+            (board(BoardJSON.controller("WM", "NOT_SIGNED_IN", rev: "wm-out"), hdOff), "WM has since signed out"),
+            (board(wmOn, hdLater), "HD has since been paged for 10:20 GC1"),
+            (board(wmOn, BoardJSON.controller("HD", "AVAILABLE", minute: 30, rev: "hd-later")), "HD has changed since"),
+            (board(wmOn, hdOff, cd), "CD is on LC2 now"),
+            (board(wmOn, hdOff, cd, teams: [BoardJSON.team(9, "WM", "CD")]), "WM is in a team with CD now, CD is on LC2 now"),
+        ]
+        for (meanwhile, change) in cases {
+            try await setUp()
+            try await splitOnLC2()
+            server.board = meanwhile
+            await viewModel.undo(try onlyOffer())
+            XCTAssertEqual(server.writes.count, 1, "\(change): something was sent")
+            XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: put HD back on LC2 with WM"], change)
+            XCTAssertEqual(try explanation(), "Nothing was sent. \(change). Check before doing anything more.")
+        }
+    }
+
+    /// Changed between the look at the board and the write: the server refuses, and nothing follows.
+    func testARefusedPairingEndsTheUndo() async throws {
+        try await splitOnLC2()
+        server.write = .error(409, code: "changed", message: "Changed since your board was last updated: WM. Nothing was done.")
+        await viewModel.undo(try onlyOffer())
+        XCTAssertEqual(server.writes.map(\.line), ["DELETE teams/3", "POST teams"])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: put HD back on LC2 with WM"])
+        XCTAssertEqual(status("HD"), .AVAILABLE)
+    }
+
+    /// Back on the position, but without the team: that isn't what was asked for.
+    func testThePositionAloneIsNotCalledUndone() async throws {
+        try await splitOnLC2()
+        server.write = .offline
+        await viewModel.undo(try onlyOffer())
+        XCTAssertEqual(viewModel.failures.map(\.title), ["May not be done: put HD back on LC2 with WM"])
+        server.board = board(wmOn, hdOn)
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.failures.count, 1)
+        server.board = board(wmOn, hdOn, teams: [teamNine])
+        await viewModel.refresh()
+        XCTAssertEqual(viewModel.failures, [])
+    }
+
+    func testNoUndoWhereItCouldNotRestoreEverything() async throws {
+        // The server didn't say how it left them.
+        try await splitOnLC2(answer: .ok)
+        XCTAssertEqual(viewModel.undoOffers, [])
+
+        let elsewhere = BoardJSON.controller("WM", "ON_POSITION", on: "LC1", rev: "wm-on")
+        for (wm, hd, why) in [
+            (wmPaged, hdPaged, "a page would go out again"), (elsewhere, hdOn, "a team is put on one position"),
+            (wmPaged, hdOn, "the trainee would be paged"), (wmOn, hdOff, "nobody was moved"),
+        ] {
+            try await setUp()
+            let unit = try await unit(wm, hd)
+            let after = board(wm, hdOff)
+            server.write = bothAfter
+            server.onWrite = { [server] in server!.board = after }
+            let done = await viewModel.perform(.splitTeam(unit))
+            XCTAssertTrue(done, why)
+            XCTAssertEqual(viewModel.undoOffers, [], why)
+        }
     }
 
     // MARK: - No connection
