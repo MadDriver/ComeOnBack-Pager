@@ -90,8 +90,9 @@ final class SplitButtonTests: XCTestCase {
 
         try await stage.answer("Split team")
         let closed = try await waitUntil { stage.presented == nil }
-        XCTAssertTrue(closed)
         XCTAssertEqual(server.writes.map(\.line), ["DELETE teams/3"])
+        XCTAssertEqual(viewModel.failures.map(\.title), [])
+        XCTAssertTrue(closed)
     }
 
     func testTeamsStaysOpenIfTheSplitFailed() async throws {

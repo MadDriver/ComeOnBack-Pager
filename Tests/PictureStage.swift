@@ -98,14 +98,17 @@ final class PictureStage {
         throw NotThere(spoken: spoken, instead: ScreenReading.labels(in: window))
     }
 
-    /// Answers the question with this button: it goes away, then the button does its work.
+    /// Answers the question with this button, while it is still up: SwiftUI's buttons do nothing
+    /// once their question has been taken away.
     func answer(_ title: String) async throws {
         for _ in 0..<100 where question == nil { try await Task.sleep(nanoseconds: 50_000_000) }
         let question = try XCTUnwrap(question, "Nothing asks")
         let button = try XCTUnwrap(question.actions.first { $0.title == title }, "\(question.actions.map(\.title))")
         let handler = try XCTUnwrap(button.value(forKey: "handler"))
-        await withCheckedContinuation { done in question.dismiss(animated: false) { done.resume() } }
         unsafeBitCast(handler as AnyObject, to: (@convention(block) (UIAlertAction) -> Void).self)(button)
+        // Only the question: with nothing over it, `dismiss` would close the screen below as well.
+        guard self.question === question, !question.isBeingDismissed else { return }
+        await withCheckedContinuation { done in question.dismiss(animated: false) { done.resume() } }
     }
 
     struct NotThere: Error, CustomStringConvertible {
