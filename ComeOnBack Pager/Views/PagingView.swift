@@ -357,27 +357,18 @@ struct PagingView: View {
         }
     }
 
-    /// The position picker — an adaptive grid of chips that grows to fit instead of
-    /// the old fixed 4-row grid clipped at 250pt.
+    /// Scrolls if there are more rows than fit, so it never pushes the buttons off the screen.
     @ViewBuilder
     private var positionGrid: some View {
-        if let facility = pagingVM.facility,
-           let area = facility.getArea(forController: lead)
-        {
+        if let area = pagingVM.facility?.getArea(forController: lead) {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 SectionHeader("Position")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: Spacing.sm)], spacing: Spacing.sm) {
-                    ForEach(area.positions, id: \.self) { position in
-                        Button {
-                            beBackPosition = (beBackPosition == position) ? nil : position
-                        } label: {
-                            SelectableChip(label: position, selected: beBackPosition == position)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                ScrollView {
+                    PositionPicker(grid: area.grid, selection: $beBackPosition)
                 }
+                .scrollsOnlyWhenNeeded()
             }
-        } // if let facility, area
+        }
     }
 }
 

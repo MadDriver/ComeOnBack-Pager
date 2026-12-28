@@ -27,14 +27,9 @@ struct PlanView: View {
     @State private var askedOn: Facility?
 
     private let beBackMinutes = ["10", "15", "30", "40"]
-    private let positionColumns = [GridItem(.adaptive(minimum: 90))]
 
-    /// Every position defined across the facility's areas (deduped, order-preserving).
-    private var knownPositions: [String] {
-        var seen = Set<String>()
-        return (pagingVM.facility?.areas ?? [])
-            .flatMap(\.positions)
-            .filter { seen.insert($0).inserted }
+    private var areas: [Area] {
+        (pagingVM.facility?.areas ?? []).filter { $0.grid.columns > 0 }
     }
 
     private var existingPlan: PlannedPosition? {
@@ -88,63 +83,9 @@ struct PlanView: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    SectionHeader("Position")
-                    LazyVGrid(columns: positionColumns, spacing: Spacing.sm) {
-                        ForEach(knownPositions, id: \.self) { pos in
-                            Button {
-                                position = (position == pos) ? nil : pos
-                            } label: {
-                                SelectableChip(label: pos, selected: position == pos, minHeight: 44)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    SectionHeader("Time")
-                    Picker("Time", selection: $timePicker) {
-                        ForEach(TimeASAPPicker.allCases) { Text($0.description) }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: timePicker) { _ in
-                        switch timePicker {
-                        case .normal: minuteSelected(clockMinutes)
-                        case .asap: (timeString, timeAt) = ("ASAP", nil)
-                        case .soon: (timeString, timeAt) = ("SOON", nil)
-                        }
-                    }
-                }
-
-                if timePicker == .normal {
-                    HStack(spacing: Spacing.xl) {
-                        // aspectRatio before frame: ClockView is a GeometryReader, so with
-                        // the frame first it claimed a full-width square inside the
-                        // ScrollView and pushed itself far below the picker.
-                        ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected,
-                                  now: pagingVM.now, clock: pagingVM.clock)
-                            .aspectRatio(1, contentMode: .fit)
-                            .frame(maxWidth: 360)
-                        VStack(spacing: Spacing.sm) {
-                            ForEach(beBackMinutes, id: \.self) { minute in
-                                Button {
-                                    guard let mins = Int(minute) else { return }
-                                    select(pagingVM.clock.pick(minutesAhead: mins, now: pagingVM.now()))
-                                    selectedPreset = minute
-                                } label: {
-                                    SelectableChip(label: "\(minute) min", selected: selectedPreset == minute, minHeight: 44)
-                                }
-                                .buttonStyle(.plain)
-                                .frame(width: 100)
-                            }
-                            PickedTimeOnThisIPad(time: timeString ?? " ", at: timeAt, maxWidth: 120)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    Text(timePicker.description).font(.largeTitle).bold()
-                        .frame(maxWidth: .infinity).padding(.vertical, Spacing.sm)
+                HStack(alignment: .top, spacing: Spacing.xl) {
+                    positionPickers.frame(maxWidth: .infinity, alignment: .topLeading)
+                    timePickers.frame(maxWidth: .infinity)
                 }
 
                 Button(action: { create(overwrite: false) }) {
@@ -160,6 +101,67 @@ struct PlanView: View {
                 .disabled(!isSubmittable)
             }
             .padding()
+        }
+    }
+
+    /// Each area in its own grid. With only one there is no need for its name.
+    private var positionPickers: some View {
+        VStack(alignment: .leading, spacing: Spacing.lg) {
+            ForEach(areas) { area in
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    SectionHeader(areas.count > 1 ? area.name : "Position")
+                    PositionPicker(grid: area.grid, selection: $position)
+                }
+            }
+        }
+    }
+
+    private var timePickers: some View {
+        VStack(alignment: .leading, spacing: Spacing.lg) {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                SectionHeader("Time")
+                Picker("Time", selection: $timePicker) {
+                    ForEach(TimeASAPPicker.allCases) { Text($0.description) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: timePicker) { _ in
+                    switch timePicker {
+                    case .normal: minuteSelected(clockMinutes)
+                    case .asap: (timeString, timeAt) = ("ASAP", nil)
+                    case .soon: (timeString, timeAt) = ("SOON", nil)
+                    }
+                }
+            }
+
+            if timePicker == .normal {
+                HStack(spacing: Spacing.xl) {
+                    // aspectRatio before frame: ClockView is a GeometryReader, so with
+                    // the frame first it claimed a full-width square inside the
+                    // ScrollView and pushed itself far below the picker.
+                    ClockView(selectedMinute: clockMinutes, onMinuteSelected: minuteSelected,
+                              now: pagingVM.now, clock: pagingVM.clock)
+                        .aspectRatio(1, contentMode: .fit)
+                        .frame(maxWidth: 360)
+                    VStack(spacing: Spacing.sm) {
+                        ForEach(beBackMinutes, id: \.self) { minute in
+                            Button {
+                                guard let mins = Int(minute) else { return }
+                                select(pagingVM.clock.pick(minutesAhead: mins, now: pagingVM.now()))
+                                selectedPreset = minute
+                            } label: {
+                                SelectableChip(label: "\(minute) min", selected: selectedPreset == minute, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .frame(width: 100)
+                        }
+                        PickedTimeOnThisIPad(time: timeString ?? " ", at: timeAt, maxWidth: 120)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                Text(timePicker.description).font(.largeTitle).bold()
+                    .frame(maxWidth: .infinity).padding(.vertical, Spacing.sm)
+            }
         }
     }
 

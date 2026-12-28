@@ -80,6 +80,16 @@ final class PictureStage {
     /// Whatever is shown over the screen: a form, or a question.
     var presented: UIViewController? { window?.rootViewController?.presentedViewController }
 
+    /// Whether some list or form on the screen is higher than its room.
+    var hasSomethingToScroll: Bool {
+        var views: [UIView] = window.map { [$0] } ?? []
+        while let view = views.popLast() {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height + 1 { return true }
+            views += view.subviews
+        }
+        return false
+    }
+
     /// The question on top of everything else, if there is one.
     var question: UIAlertController? {
         var top = window?.rootViewController
@@ -96,6 +106,14 @@ final class PictureStage {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         throw NotThere(spoken: spoken, instead: ScreenReading.labels(in: window))
+    }
+
+    /// All that VoiceOver stops at, in its order. "" is something without words.
+    func spoken() async throws -> [String] {
+        ScreenReading.turnOn()
+        let window = try XCTUnwrap(window)
+        for _ in 0..<100 where ScreenReading.labels(in: window).isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        return ScreenReading.elements(in: window).map { $0.accessibilityLabel ?? "" }
     }
 
     /// Answers the question with this button, while it is still up: SwiftUI's buttons do nothing
@@ -150,7 +168,7 @@ private enum ScreenReading {
 
     static func labels(in window: UIWindow) -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
 
-    private static func elements(in object: NSObject) -> [NSObject] {
+    static func elements(in object: NSObject) -> [NSObject] {
         if object.isAccessibilityElement { return [object] }
         if let view = object as? UIView, view.isHidden { return [] }
         var children = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }
