@@ -55,6 +55,69 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(text.contains("WM + HD"), text)
     }
 
+    func testEverySplitButtonSaysWhatHappensToTheTrainee() async throws {
+        let viewModel = await loaded()
+        let offLC2 = "GH off LC2", cancelled = "cancel HD's page"
+        for (instructor, words) in [("WM", cancelled), ("MW", offLC2)] {
+            let team = try XCTUnwrap(viewModel.teamUnits.first { $0.ojti.initials == instructor })
+            try stage.show(NavigationStack { PagingView(target: .team(team)) }.environmentObject(viewModel))
+            let text = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+            XCTAssertTrue(text.contains("Split team"), text)
+            XCTAssertTrue(text.contains(words), text)
+        }
+        try stage.show(PairTeamView().environmentObject(viewModel), on: .largest)
+        let text = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+        XCTAssertTrue(text.contains(offLC2), text)
+        XCTAssertTrue(text.contains(cancelled), text)
+    }
+
+    /// Another console pages them, and cancels it again, while the form is open.
+    func testTheSplitButtonFollowsTheBoardWhileTheFormIsOpen() async throws {
+        func board(_ status: String, page: String? = nil, on position: String? = nil) -> StubResponse {
+            BoardJSON.board(controllers: ["WM", "HD"].map {
+                BoardJSON.controller($0, status, page: page, on: position, rev: "\($0)-\(status)")
+            }, teams: [BoardJSON.team(3, "WM", "HD")])
+        }
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        server.board = board("AVAILABLE")
+        await viewModel.refresh()
+        let team = try XCTUnwrap(viewModel.teamUnits.first)
+        try stage.show(NavigationStack { PagingView(target: .team(team)) }.environmentObject(viewModel))
+        let before = try await stage.buttons().text
+        XCTAssertTrue(before.contains("Split team"), before)
+        XCTAssertFalse(before.contains("HD's page"), before)
+
+        server.board = board("PAGED_BACK", page: "10:20")
+        await viewModel.refresh()
+        let paged = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+        XCTAssertTrue(paged.contains("cancel HD's page"), paged)
+
+        server.board = board("AVAILABLE")
+        await viewModel.refresh()
+        let after = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+        XCTAssertTrue(after.contains("Split team"), after)
+        XCTAssertFalse(after.contains("HD's page"), after)
+    }
+
+    /// The page may have reached them already, so it isn't cancelled before somebody has answered.
+    func testCancellingATraineesPageAsksFirst() async throws {
+        let viewModel = await loaded()
+        let team = try XCTUnwrap(viewModel.teamUnits.first { $0.ojti.initials == "WM" })
+        var split = 0
+        try stage.show(SplitTeamButton(unit: team, asking: true) { _ in split += 1 })
+        for _ in 0..<100 where stage.presented == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        let question = try XCTUnwrap(stage.presented, "Nothing asks before a page is cancelled")
+        if let alert = question as? UIAlertController {
+            XCTAssertEqual(alert.title, "Split WM and HD?")
+            XCTAssertEqual(alert.message, "Page for HD is cancelled. HD will be Available.")
+            XCTAssertTrue(alert.actions.contains { $0.title == "Split team" && $0.style == .default })
+        } else {
+            let text = try await stage.buttons().text
+            for words in ["Split WM and HD?", "Page for HD is cancelled"] { XCTAssertTrue(text.contains(words), text) }
+        }
+        XCTAssertEqual(split, 0, "Split before anybody answered")
+    }
+
     func testAssigningAPlanSaysWhomToCall() async throws {
         let viewModel = await loaded()
         let hole = try XCTUnwrap(viewModel.plannedPositions.first { $0.controllerInitials == nil })

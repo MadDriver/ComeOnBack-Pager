@@ -91,7 +91,7 @@ enum ConsoleAction: Hashable {
              .moveOffPosition(let target), .assignPlan(_, let target):
             return target.names
         case .putBack(let off):
-            return off.was.names
+            return off.names
         case .acknowledge(let controller), .adoptPlan(_, let controller, _):
             return controller.initials
         case .signIn(let controllers, _), .signOut(let controllers, _), .sendMessage(_, let controllers, _):
@@ -142,7 +142,9 @@ enum ConsoleAction: Hashable {
         case .moveOffPosition(let target):
             return "move \(target.phrase) off position"
         case .putBack(let off):
-            return "put \(off.was.names) back on \(off.position ?? "position")"
+            let back = "put \(off.names) back on \(off.position ?? "position")"
+            guard off.wasSplit, case .team(let unit) = off.was else { return back }
+            return "\(back) with \(unit.ojti.initials)"
         case .signIn(let controllers, _):
             return "sign in \(Self.list(controllers))"
         case .signOut(let controllers, _):

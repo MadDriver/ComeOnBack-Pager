@@ -48,6 +48,7 @@ extension ConsoleAction {
                 board.current($0).map { $0.status != .ON_POSITION && $0.status != .unknown } ?? false
             }
         case .putBack(let off):
+            if off.wasSplit, case .team(let unit) = off.was, !board.hasTeam(unit.ojti, unit.trainee) { return false }
             return off.was.members.allSatisfy {
                 board.current($0).map { $0.status == .ON_POSITION && $0.position == off.position } ?? false
             }
@@ -56,9 +57,16 @@ extension ConsoleAction {
         case .signOut(let controllers, _):
             return controllers.allSatisfy { board.current($0)?.status == .NOT_SIGNED_IN }
         case .pairTeam(let ojti, let trainee):
-            return board.trainingTeams.contains { $0.ojti == ojti.initials && $0.trainee == trainee.initials }
+            return board.hasTeam(ojti, trainee)
         case .splitTeam(let unit):
-            return !board.trainingTeams.contains { $0.id == unit.id }
+            guard !board.trainingTeams.contains(where: { $0.id == unit.id }) else { return false }
+            guard let effect = unit.splitEffect else { return true }
+            // The instructor's sign-out ends a team too, but leaves the trainee where they are.
+            guard let trainee = board.current(unit.trainee) else { return false }
+            switch effect {
+            case .offPosition: return trainee.status != .ON_POSITION && trainee.status != .unknown
+            case .pageCancelled: return trainee.status != .PAGED_BACK && trainee.beBack == nil
+            }
         case .createPlan(let position, let time, _, let existing, _, _):
             guard let plan = board.plan(forPosition: position), plan.id != existing?.id else { return false }
             return displayTime(plan.time) == displayTime(time)
@@ -142,14 +150,13 @@ extension OffPosition {
     /// paged for 10:20 LC2", "WM is on MO1 now". Empty while nothing is in the way.
     fileprivate func changes(on board: Facility) -> [String] {
         var changes = changesOfPeople(on: board)
-        switch was {
-        case .controller(let controller):
-            let initials = controller.initials
-            if let team = board.trainingTeams.first(where: { $0.ojti == initials || $0.trainee == initials }) {
+        if case .team(let unit) = was, !wasSplit {
+            if !board.trainingTeams.contains(unit.team) { changes.append("\(was.names) are not a team any more") }
+        } else {
+            for initials in was.members.map(\.initials) {
+                guard let team = board.trainingTeams.first(where: { $0.ojti == initials || $0.trainee == initials }) else { continue }
                 changes.append("\(initials) is in a team with \(team.ojti == initials ? team.trainee : team.ojti) now")
             }
-        case .team(let unit):
-            if !board.trainingTeams.contains(unit.team) { changes.append("\(was.names) are not a team any more") }
         }
         if let position {
             let own = Set(was.members.map(\.initials))
@@ -165,7 +172,8 @@ extension OffPosition {
         if let revs {
             // A turn elsewhere and off again leaves no other trace.
             return was.members.filter { board.current($0)?.rev != revs[$0.initials] }.map {
-                $0.offPosition(on: board).change(on: board) ?? "\($0.initials) has changed since"
+                // The instructor of a team that was split is still on position.
+                (people.contains($0) ? $0.offPosition(on: board) : $0).change(on: board) ?? "\($0.initials) has changed since"
             }
         }
         if let left { return left.members.compactMap { $0.change(on: board) } }
@@ -245,6 +253,10 @@ extension Facility {
                   let ojti = current(unit.ojti), let trainee = current(unit.trainee) else { return nil }
             return .team(TeamUnit(team: team, ojti: ojti, trainee: trainee))
         }
+    }
+
+    fileprivate func hasTeam(_ ojti: Controller, _ trainee: Controller) -> Bool {
+        trainingTeams.contains { $0.ojti == ojti.initials && $0.trainee == trainee.initials }
     }
 
     func current(_ controller: Controller) -> Controller? {

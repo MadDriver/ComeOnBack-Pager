@@ -50,6 +50,24 @@ struct TeamUnit: Identifiable, Hashable {
         let done = [ojti, trainee].filter { $0.beBack?.acknowledgement == .all }
         return done.count == 1 ? done[0].initials : nil
     }
+
+    /// What a split does to the trainee; the instructor stays as they are.
+    enum SplitEffect: Hashable {
+        /// Off this position, and on break from then on.
+        case offPosition(String?)
+        case pageCancelled
+    }
+
+    /// Nil if only the team ends.
+    var splitEffect: SplitEffect? {
+        // A server that sends no `rev` is older than this: it leaves the trainee where they are.
+        guard trainee.rev != nil else { return nil }
+        switch trainee.status {
+        case .ON_POSITION: return .offPosition(trainee.position)
+        case .PAGED_BACK: return .pageCancelled
+        default: return nil
+        }
+    }
 }
 
 /// Who a page, a move or a plan is for.

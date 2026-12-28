@@ -58,6 +58,13 @@ private struct SeenEnvelope: Decodable {
     let seen: Seen
 }
 
+/// The answer to a pairing that sent `seen`.
+struct NewTeam: Decodable {
+    struct Seen: Decodable { let people: [String: String] }
+    let id: Int
+    let seen: Seen
+}
+
 /// The result of a conditional facility-status GET.
 enum StatusResult {
     /// A 200: the fresh facility payload and its new ETag (nil if the server sent none).
@@ -200,15 +207,30 @@ final class APIClient: @unchecked Sendable {
 
     // MARK: - R2 console surface: training teams
 
-    /// `POST /teams {"ojti","trainee"}` — pair a team (201). 409 if either isn't
-    /// signed in / already teamed.
-    func createTeam(ojti: String, trainee: String) async throws {
-        _ = try await send(path: "teams", method: "POST", body: ["ojti": ojti, "trainee": trainee])
+    /// `POST /teams {"ojti","trainee",seen?}` — pair a team (201). 409 if either isn't
+    /// signed in / already teamed. The trainee goes wherever the instructor is, and is paged if
+    /// the instructor is. Returns the team only if `seen` was sent and understood.
+    @discardableResult
+    func createTeam(ojti: String, trainee: String, seen: [String: String]? = nil) async throws -> NewTeam? {
+        var body: [String: Any] = ["ojti": ojti, "trainee": trainee]
+        if let seen { body["seen"] = ["people": seen] }
+        let data = try await send(path: "teams", method: "POST", body: body)
+        return try? JSONDecoder().decode(NewTeam.self, from: data)
     }
 
-    /// `DELETE /teams/{id}` — split; member statuses unchanged.
-    func splitTeam(id: Int) async throws {
-        _ = try await send(path: "teams/\(id)", method: "DELETE")
+    /// `POST /teams/{id}/since {since, seen}` — when their time where they are now started, by
+    /// initials. Nothing else changes, and no phone is told.
+    func changeTeamSince(id: Int, since: [String: Date], seen: [String: String]) async throws {
+        _ = try await send(path: "teams/\(id)/since", method: "POST", body: [
+            "since": since.mapValues(ISO8601Time.string), "seen": ["people": seen],
+        ])
+    }
+
+    /// `DELETE /teams/{id} {seen?}` — split. A trainee on position also goes off it, and a paged
+    /// one's page is cancelled; the instructor stays as they are. Older servers move nobody and
+    /// ignore `seen`. Returns the `rev` of both after it, as moving off position does.
+    func splitTeam(id: Int, seen: [String: String]? = nil) async throws -> [String: String]? {
+        try await moveOff(path: "teams/\(id)", seen: seen)
     }
 
     /// `POST /teams/{id}/beback {time, forPosition?}` — page both members (201).

@@ -63,6 +63,7 @@ struct PagingView: View {
     var target: PageTarget
 
     private var targetAsOpened: PageTarget { openedOn?.current(target) ?? target }
+    private var targetNow: PageTarget { pagingVM.facility?.current(target) ?? target }
 
     /// The controller whose state drives the picker — the OJTI for a team (both members
     /// share the be-back / status).
@@ -76,7 +77,7 @@ struct PagingView: View {
     /// "AB", or "WM instructs HD" as on the board.
     private var label: String { target.phrase }
     /// Whoever of them has no app is paged all the same, and has to be called.
-    private var withoutApp: [String] { (pagingVM.facility?.current(target) ?? target).withoutApp }
+    private var withoutApp: [String] { targetNow.withoutApp }
 
     // Page and cancel share an id, as do move on and move off, so one of each covers both.
     private var pageInFlight: Bool { pagingVM.isRunning(.cancelPage(target)) }
@@ -245,6 +246,8 @@ struct PagingView: View {
     /// the primary page button.
     @ViewBuilder
     private var teamSecondaryActions: some View {
+        // In one row at every text size: a second one would push the form off the screen. The
+        // longer words on "Split team" shrink instead.
         HStack(spacing: Spacing.xl) {
             Button {
                 performThenClose(.moveOnPosition(targetAsOpened, position: beBackPosition))
@@ -254,19 +257,30 @@ struct PagingView: View {
             .buttonStyle(.bordered)
             .controlSize(.large)
             .disabled(teamActionInFlight)
+            .layoutPriority(1)
 
-            Button {
-                split()
-            } label: {
-                Label("Split team", systemImage: "person.2.slash")
-            }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.large)
-            .disabled(teamActionInFlight)
+            splitButton(minHeight: nil)
         }
+        // Other words on "Split team" move both buttons.
+        .ignoresEarlyTaps(restartingOn: splitTitle)
         // Clear of "Cancel page" above.
         .padding(.top, Spacing.xl)
+    }
+
+    private var splitTitle: String? {
+        guard case .team(let unit) = targetNow else { return nil }
+        return unit.splitTitle
+    }
+
+    /// As they are now, not as the form opened on them: they may have been paged since, and then
+    /// this has to say so and ask.
+    @ViewBuilder
+    private func splitButton(minHeight: CGFloat?) -> some View {
+        if case .team(let unit) = targetNow {
+            SplitTeamButton(unit: unit, minHeight: minHeight) { performThenClose(.splitTeam($0)) }
+                .controlSize(.large)
+                .disabled(teamActionInFlight)
+        }
     }
 
     /// Teams-only: shown when the team is plugged in together — move off / split.
@@ -289,17 +303,8 @@ struct PagingView: View {
             .buttonStyle(.main)
             .controlSize(.large)
             .disabled(teamActionInFlight)
-            Button {
-                split()
-            } label: {
-                Label("Split team", systemImage: "person.2.slash")
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.large)
-            .disabled(teamActionInFlight)
-            .padding(.top, Spacing.xl)
+            splitButton(minHeight: 44)
+                .padding(.top, Spacing.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -403,11 +408,6 @@ extension PagingView {
         }
 
         performThenClose(.page(targetAsOpened, BeBack(timeString: beBackTime, dueAt: beBackAt, forPosition: beBackPosition)))
-    }
-
-    private func split() {
-        guard case .team(let unit) = targetAsOpened else { return }
-        performThenClose(.splitTeam(unit))
     }
 
     /// Run a write and close the screen only if it went through.

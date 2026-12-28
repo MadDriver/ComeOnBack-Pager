@@ -80,6 +80,43 @@ final class PictureStage {
     /// Whatever is shown over the screen: a form, or a question.
     var presented: UIViewController? { window?.rootViewController?.presentedViewController }
 
+    /// The question on top of everything else, if there is one.
+    var question: UIAlertController? {
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top as? UIAlertController
+    }
+
+    /// Presses the button that VoiceOver reads out like this, as VoiceOver does. Waits for it.
+    func press(_ spoken: String) async throws {
+        ScreenReading.turnOn()
+        let window = try XCTUnwrap(window)
+        for _ in 0..<100 {
+            if let button = ScreenReading.element(spoken, in: window), button.accessibilityActivate() { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        throw NotThere(spoken: spoken, instead: ScreenReading.labels(in: window))
+    }
+
+    /// Answers the question with this button, while it is still up: SwiftUI's buttons do nothing
+    /// once their question has been taken away.
+    func answer(_ title: String) async throws {
+        for _ in 0..<100 where question == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        let question = try XCTUnwrap(question, "Nothing asks")
+        let button = try XCTUnwrap(question.actions.first { $0.title == title }, "\(question.actions.map(\.title))")
+        let handler = try XCTUnwrap(button.value(forKey: "handler"))
+        unsafeBitCast(handler as AnyObject, to: (@convention(block) (UIAlertAction) -> Void).self)(button)
+        // Only the question: with nothing over it, `dismiss` would close the screen below as well.
+        guard self.question === question, !question.isBeingDismissed else { return }
+        await withCheckedContinuation { done in question.dismiss(animated: false) { done.resume() } }
+    }
+
+    struct NotThere: Error, CustomStringConvertible {
+        let spoken: String
+        let instead: [String]
+        var description: String { "No \"\(spoken)\" to press among: \(instead)" }
+    }
+
     func close() {
         window?.isHidden = true
         window = nil
@@ -90,5 +127,40 @@ final class PictureStage {
         return UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
+    }
+}
+
+/// The screen as VoiceOver gets it.
+@MainActor
+private enum ScreenReading {
+    private static var isOn = false
+
+    /// SwiftUI describes its views only if something asks for it, as a UI test does.
+    static func turnOn() {
+        guard !isOn else { return }
+        isOn = true
+        guard let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
+              let symbol = dlsym(library, "_AXSSetAutomationEnabled") else { return }
+        unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(1)
+    }
+
+    static func element(_ label: String, in window: UIWindow) -> NSObject? {
+        elements(in: window).first { $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button) }
+    }
+
+    static func labels(in window: UIWindow) -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
+
+    private static func elements(in object: NSObject) -> [NSObject] {
+        if object.isAccessibilityElement { return [object] }
+        if let view = object as? UIView, view.isHidden { return [] }
+        var children = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+        if children.isEmpty {
+            let count = object.accessibilityElementCount()
+            if count != NSNotFound, count > 0 {
+                children = (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
+            }
+        }
+        if children.isEmpty, let view = object as? UIView { children = view.subviews }
+        return children.flatMap(elements)
     }
 }

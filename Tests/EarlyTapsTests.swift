@@ -244,6 +244,40 @@ final class UnderAFingerTests: XCTestCase {
         XCTAssertEqual(viewModel.boardOrder, before)
     }
 
+    /// One tap on a team takes somebody off position, so its row must not change places.
+    func testTheTeamsKeepTheirOrder() async throws {
+        let people = (1...8).flatMap { ["A\($0)", "B\($0)"] }.map { onPosition($0, "LC1") }
+        for ids in [[5, 2, 8, 1, 7, 3, 6, 4], [4, 6, 3, 7, 1, 8, 2, 5]] {
+            server.board = BoardJSON.board(controllers: people, teams: ids.map { BoardJSON.team($0, "A\($0)", "B\($0)") })
+            await viewModel.refresh()
+            XCTAssertEqual(viewModel.teamUnits.map(\.id), Array(1...8))
+        }
+    }
+
+    /// Whatever moves the teams on their screen, also from above, starts the half second again.
+    func testAChangeAmongOrAboveTheTeamsIsNoticed() async throws {
+        let free = ["EF", "GH"].map { BoardJSON.controller($0, "AVAILABLE") }
+        let teamed = ["AB", "CD", "WM", "HD"].map { onPosition($0, "LC1") }
+        let both = [BoardJSON.team(3, "AB", "CD"), BoardJSON.team(4, "WM", "HD")]
+        func order(_ controllers: [String], _ teams: [String]) async -> [String] {
+            server.board = BoardJSON.board(controllers: controllers, teams: teams)
+            await viewModel.refresh()
+            return viewModel.teamsOrder
+        }
+        let before = await order(teamed + free, both)
+        XCTAssertEqual(before, ["EF", "GH", "teams", "team-3", "team-4"])
+        let backwards: [String] = (teamed + free).reversed()
+        let sameAgain = await order(backwards, [both[1], both[0]])
+        XCTAssertEqual(sameAgain, before)
+
+        let split = await order(teamed + free, [both[1]])
+        XCTAssertEqual(split, ["AB", "CD", "EF", "GH", "teams", "team-4"])
+        let paired = await order(teamed + free, both + [BoardJSON.team(5, "EF", "GH")])
+        XCTAssertEqual(paired, ["teams", "team-3", "team-4", "team-5"])
+        let signedOut = await order(teamed + [free[0]], both)
+        XCTAssertEqual(signedOut, ["EF", "teams", "team-3", "team-4"])
+    }
+
     /// The trainee has no app: the console marks that half as reached by phone, and the
     /// team is not waiting for a call any more.
     func testATeamMemberWithoutTheAppIsMarkedAsReachedByPhone() async throws {
