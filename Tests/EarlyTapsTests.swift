@@ -266,7 +266,8 @@ final class UnderAFingerTests: XCTestCase {
         }
         let before = await order(teamed + free, both)
         XCTAssertEqual(before, ["EF", "GH", "teams", "team-3", "team-4"])
-        let sameAgain = await order(teamed.reversed() + free.reversed(), both.reversed())
+        let backwards: [String] = (teamed + free).reversed()
+        let sameAgain = await order(backwards, [both[1], both[0]])
         XCTAssertEqual(sameAgain, before)
 
         let split = await order(teamed + free, [both[1]])
