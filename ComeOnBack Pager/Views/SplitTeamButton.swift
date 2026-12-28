@@ -27,7 +27,7 @@ struct SplitTeamButton: View {
 
     var body: some View {
         Button {
-            if unit.splitWarning == nil { split(unit) } else { askingAbout = unit }
+            askingAbout = Self.tap(on: unit, split: split)
         } label: {
             Label(unit.splitTitle, systemImage: "person.2.slash")
                 .shrinksToFit()
@@ -49,6 +49,15 @@ struct SplitTeamButton: View {
         } message: { unit in
             Text(unit.splitWarning ?? "")
         }
+    }
+}
+
+extension SplitTeamButton {
+    /// Splits them, or returns whom to ask about first.
+    static func tap(on unit: TeamUnit, split: (TeamUnit) -> Void) -> TeamUnit? {
+        guard unit.splitWarning == nil else { return unit }
+        split(unit)
+        return nil
     }
 }
 
