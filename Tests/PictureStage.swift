@@ -108,6 +108,14 @@ final class PictureStage {
         throw NotThere(spoken: spoken, instead: ScreenReading.labels(in: window))
     }
 
+    /// All that VoiceOver stops at, in its order. "" is something without words.
+    func spoken() async throws -> [String] {
+        ScreenReading.turnOn()
+        let window = try XCTUnwrap(window)
+        for _ in 0..<100 where ScreenReading.labels(in: window).isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        return ScreenReading.elements(in: window).map { $0.accessibilityLabel ?? "" }
+    }
+
     /// Answers the question with this button: it goes away, then the button does its work.
     func answer(_ title: String) async throws {
         for _ in 0..<100 where question == nil { try await Task.sleep(nanoseconds: 50_000_000) }
@@ -157,7 +165,7 @@ private enum ScreenReading {
 
     static func labels(in window: UIWindow) -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
 
-    private static func elements(in object: NSObject) -> [NSObject] {
+    static func elements(in object: NSObject) -> [NSObject] {
         if object.isAccessibilityElement { return [object] }
         if let view = object as? UIView, view.isHidden { return [] }
         var children = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }

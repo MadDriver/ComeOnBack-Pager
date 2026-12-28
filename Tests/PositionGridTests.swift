@@ -156,6 +156,23 @@ final class PositionGridTests: XCTestCase {
         }
     }
 
+    func testAPositionIsPickedAndLetGoAndVoiceOverSkipsTheHoles() async throws {
+        var picked: String?
+        let picker = PositionPicker(
+            grid: PositionGrid(positions: positions, layout: authored),
+            selection: Binding { picked } set: { picked = $0 }
+        )
+        try stage.show(picker)
+        let spoken = try await stage.spoken()
+        XCTAssertEqual(spoken, positions)
+        try await stage.press("R18")
+        XCTAssertEqual(picked, "R18")
+        try await stage.press("DR2")
+        XCTAssertEqual(picked, "DR2")
+        try await stage.press("DR2")
+        XCTAssertNil(picked)
+    }
+
     /// Seven rows at the largest text are more than a team's form has room for.
     func testMoreRowsThanFitScrollAndTheButtonsStay() async throws {
         let server = StubServer(), now = localTime(10, 5)
