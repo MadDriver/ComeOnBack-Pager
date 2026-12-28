@@ -172,10 +172,10 @@ final class PositionGridTests: XCTestCase {
         let many = try await form(Invented.sevenRows(at: now))
         XCTAssertTrue(stage.hasSomethingToScroll)
         for words in ["Page", "Cancel page", "Move on position"] {
-            let before = try XCTUnwrap(few.box { $0.hasSuffix(words) }, "\(words) in: \(few.text)")
-            let after = try XCTUnwrap(many.box { $0.hasSuffix(words) }, "\(words) in: \(many.text)")
-            XCTAssertEqual(before.midX, after.midX, accuracy: 3, words)
-            XCTAssertEqual(before.midY, after.midY, accuracy: 3, words)
+            let before = try XCTUnwrap(few.frame { $0.hasSuffix(words) }, "\(words) in: \(few.text)")
+            let after = try XCTUnwrap(many.frame { $0.hasSuffix(words) }, "\(words) in: \(many.text)")
+            XCTAssertGreaterThanOrEqual(before.height, 44, "\(words) is not a whole button")
+            XCTAssertEqual(before, after, words)
         }
     }
 }
