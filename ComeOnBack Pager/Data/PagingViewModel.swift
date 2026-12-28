@@ -207,10 +207,15 @@ final class PagingViewModel: ObservableObject {
         return map
     }
 
-    /// One resolved unit per team (for the pairing UI's "already teamed" filtering).
+    /// One resolved unit per team, the oldest first, so that a row keeps its place.
     var teamUnits: [TeamUnit] {
         var seen = Set<Int>()
-        return unitsByMember.values.filter { seen.insert($0.team.id).inserted }
+        return unitsByMember.values.filter { seen.insert($0.team.id).inserted }.sorted { $0.id < $1.id }
+    }
+
+    /// Signed-in controllers not already on a team — the only valid pairing candidates.
+    var unteamed: [Controller] {
+        signedIn.filter { team(forInitials: $0.initials) == nil }.sorted { $0.initials < $1.initials }
     }
 
     /// The team a controller belongs to (by initials), if any.
@@ -304,6 +309,10 @@ final class PagingViewModel: ObservableObject {
             return "\(row.id) call \(toCall.initials)"
         }
     }
+
+    /// The same for the Teams screen: the people to pick from, and below them the teams. Somebody
+    /// more or less above can move every team down or up a row.
+    var teamsOrder: [String] { unteamed.map(\.initials) + ["teams"] + teamUnits.map { "team-\($0.id)" } }
 
     /// The banners `ActionBanners` shows, top to bottom, and which of them offer "Send
     /// again". `ownActions` are the showing screen's own: those offer none.

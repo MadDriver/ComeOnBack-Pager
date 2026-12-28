@@ -15,15 +15,12 @@ struct PairTeamView: View {
 
     @State private var ojti: String?
     @State private var trainee: String?
+    /// The splits tried here: one that turns out to have worked closes the screen as well.
+    @State private var splits: [ConsoleAction] = []
 
     private let columns = [GridItem(.adaptive(minimum: 90))]
 
-    /// Signed-in controllers not already on a team — the only valid pairing candidates.
-    private var unteamed: [Controller] {
-        pagingVM.signedIn
-            .filter { pagingVM.team(forInitials: $0.initials) == nil }
-            .sorted { $0.initials < $1.initials }
-    }
+    private var unteamed: [Controller] { pagingVM.unteamed }
 
     private var pairAction: ConsoleAction? {
         guard let ojti = ojti.flatMap(pagingVM.getController(withInitials:)),
@@ -67,19 +64,19 @@ struct PairTeamView: View {
                             HStack {
                                 TeamLabel(unit: unit)
                                 Spacer()
-                                SplitTeamButton(unit: unit) { unit in
-                                    Task { await pagingVM.perform(.splitTeam(unit)) }
-                                }
-                                .disabled(pagingVM.isRunning(.splitTeam(unit)))
+                                SplitTeamButton(unit: unit, split: split)
+                                    .disabled(pagingVM.isRunning(.splitTeam(unit)))
                             }
                             .padding(.horizontal)
                             .padding(.vertical, Spacing.xs)
                         }
+                        // A pick leaves the other list, which can move the rows as well.
+                        .ignoresEarlyTaps(restartingOn: pagingVM.teamsOrder + ["picked", ojti ?? "", trainee ?? ""])
                     }
                 }
                 .padding(.top)
             }
-            .actionBanners(ownActions: [pairAction].compactMap { $0 }) { dismiss() }
+            .actionBanners(ownActions: [pairAction].compactMap { $0 } + splits) { dismiss() }
             .navigationTitle("Teams")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,6 +108,15 @@ struct PairTeamView: View {
         guard let pairAction else { return }
         Task {
             if await pagingVM.perform(pairAction) { dismiss() }
+        }
+    }
+
+    /// Closes, because Undo is offered on the board underneath, and only for a few seconds.
+    private func split(_ unit: TeamUnit) {
+        let action = ConsoleAction.splitTeam(unit)
+        splits = splits.filter { $0.id != action.id } + [action]
+        Task {
+            if await pagingVM.perform(action) { dismiss() }
         }
     }
 }
