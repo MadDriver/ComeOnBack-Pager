@@ -49,7 +49,7 @@ struct PictureButtons {
         return filledShape(at: Int(box.midX), Int(box.minY) - 3)
     }
 
-    /// The evenly filled shape there. Where nothing is drawn, that is the background.
+    /// The evenly filled shape there.
     func shape(at point: CGPoint) -> CGRect? { filledShape(at: Int(point.x), Int(point.y)) }
 
     /// Red, green and blue.

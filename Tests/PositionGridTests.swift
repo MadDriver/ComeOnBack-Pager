@@ -130,6 +130,7 @@ final class PositionGridTests: XCTestCase {
                     .ignoresSafeArea()
                 try stage.show(picker, text: size)
                 let picture = try await stage.buttons()
+                let background = picture.color(at: CGPoint(x: 2, y: 2))
                 let columns = CGFloat(grid.columns)
                 let cell = CGSize(width: (CGFloat(width) - gap * (columns - 1)) / columns, height: 50)
                 for (row, cells) in grid.filledRows.enumerated() {
@@ -138,11 +139,14 @@ final class PositionGridTests: XCTestCase {
                         let expected = CGRect(origin: CGPoint(
                             x: edge + CGFloat(column) * (cell.width + gap), y: edge + CGFloat(row) * (cell.height + gap)
                         ), size: cell)
-                        let shape = try XCTUnwrap(picture.shape(at: CGPoint(x: expected.midX, y: expected.minY + 3)), name)
                         guard position != nil else {
-                            XCTAssertGreaterThan(shape.width, CGFloat(width), "\(name): something is drawn there")
+                            for y in [expected.minY + 3, expected.midY] {
+                                let color = picture.color(at: CGPoint(x: expected.midX, y: y))
+                                XCTAssertEqual(color, background, "\(name): something is drawn there")
+                            }
                             continue
                         }
+                        let shape = try XCTUnwrap(picture.shape(at: CGPoint(x: expected.midX, y: expected.minY + 3)), name)
                         XCTAssertEqual(shape.minX, expected.minX, accuracy: 2, name)
                         XCTAssertEqual(shape.maxX, expected.maxX, accuracy: 2, name)
                         XCTAssertEqual(shape.minY, expected.minY, accuracy: 2, name)
