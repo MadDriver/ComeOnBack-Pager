@@ -80,6 +80,16 @@ final class PictureStage {
     /// Whatever is shown over the screen: a form, or a question.
     var presented: UIViewController? { window?.rootViewController?.presentedViewController }
 
+    /// Whether some list or form on the screen is higher than its room.
+    var hasSomethingToScroll: Bool {
+        var views: [UIView] = window.map { [$0] } ?? []
+        while let view = views.popLast() {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height + 1 { return true }
+            views += view.subviews
+        }
+        return false
+    }
+
     func close() {
         window?.isHidden = true
         window = nil

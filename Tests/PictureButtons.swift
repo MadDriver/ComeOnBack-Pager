@@ -49,6 +49,15 @@ struct PictureButtons {
         return filledShape(at: Int(box.midX), Int(box.minY) - 3)
     }
 
+    /// The evenly filled shape there. Where nothing is drawn, that is the background.
+    func shape(at point: CGPoint) -> CGRect? { filledShape(at: Int(point.x), Int(point.y)) }
+
+    /// Red, green and blue.
+    func color(at point: CGPoint) -> [UInt8] {
+        let start = (Int(point.y) * width + Int(point.x)) * 4
+        return Array(pixels[start..<start + 3])
+    }
+
     /// Where the words are that match.
     func box(where matches: (String) -> Bool) -> CGRect? {
         words.first(where: { matches($0.text) })?.box

@@ -189,6 +189,35 @@ final class ScreenPictureTests: XCTestCase {
         try await stage.keep("plan-assign-dark-1024-largest-text")
     }
 
+    /// Five columns with holes, an area without a layout, and more rows than the form has room for.
+    func testPositionGrids() async throws {
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        func pictures(_ view: some View, _ name: String) async throws {
+            try await keep(view.environmentObject(viewModel), name)
+            try stage.show(view.environmentObject(viewModel), on: .largest)
+            try await stage.keep("\(name)-dark-1376")
+            try stage.show(view.environmentObject(viewModel), text: .accessibility5)
+            try await stage.keep("\(name)-dark-1024-largest-text")
+        }
+        func form(_ initials: String) throws -> some View {
+            let person = try XCTUnwrap(viewModel.getController(withInitials: initials))
+            return NavigationStack { PagingView(target: .controller(person)) }
+        }
+        func teamForm() throws -> some View {
+            let team = try XCTUnwrap(viewModel.teamUnits.first)
+            return NavigationStack { PagingView(target: .team(team)) }
+        }
+        server.board = Invented.laidOut(at: now)
+        await viewModel.refresh()
+        try await pictures(try form("AB"), "grid-form-five-columns")
+        try await pictures(try form("CD"), "grid-form-no-layout")
+        try await pictures(PlanView(), "grid-plan-two-areas")
+        server.board = Invented.sevenRows(at: now)
+        await viewModel.refresh()
+        try await pictures(try teamForm(), "grid-form-seven-rows")
+        try await pictures(PlanView(), "grid-plan-seven-rows")
+    }
+
     func testTeamsAndMessages() async throws {
         server.board = Invented.main(at: now)
         let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
@@ -312,11 +341,12 @@ enum Invented {
 
     private static func facility(
         _ name: String, areas: [(name: String, positions: [String], people: [String])], teams: [String] = [],
-        plans: [String] = []
+        plans: [String] = [], layouts: [String: [[String?]]] = [:]
     ) -> StubResponse {
         let areasJSON = areas.map { area in
+            let layout = layouts[area.name].map { #""layout":\#(String(decoding: try! JSONEncoder().encode($0), as: UTF8.self)),"# } ?? ""
             let positions = area.positions.map { "\"\($0)\"" }.joined(separator: ",")
-            return #"{"name":"\#(area.name)","positions":[\#(positions)],"controllers":[\#(area.people.joined(separator: ","))]}"#
+            return #"{"name":"\#(area.name)","positions":[\#(positions)],\#(layout)"controllers":[\#(area.people.joined(separator: ","))]}"#
         }
         return .http(200, """
             {"name":"\(name)","areas":[\(areasJSON.joined(separator: ","))],
@@ -489,6 +519,40 @@ enum Invented {
                 BoardJSON.plan(13, "LC3", "09:58", controller: "OQ"),
             ]
         )
+    }
+
+    /// An area with a grid five wide with holes, and one without a grid. Two are paged, and a team.
+    static func laidOut(at now: Date) -> StubResponse {
+        let layout: [[String?]] = [
+            ["LC1", "LC2", "LC3"], ["GC1", "GC2", nil, nil, "TMU/CI"], [nil, "CD", "FD/CD"], ["SUP"],
+        ]
+        return facility("Testfield", areas: [
+            ("North", layout.joined().compactMap { $0 }, [
+                person("AB", "Alexandria Bartholomew-Kensington", "PAGED_BACK", minutes: 55, at: now, page: "10:20", for: "TMU/CI",
+                       area: "North"),
+            ] + team(at: now, for: "LC3", area: "North")),
+            ("South", ["DR1", "DR2", "DR3", "AR1", "AR2", "AR3"], [
+                person("CD", "Cass Dorran", "PAGED_BACK", minutes: 20, at: now, page: "10:20", for: "AR2", area: "South"),
+            ]),
+        ], teams: [BoardJSON.team(3, "WM", "HD")], layouts: ["North": layout])
+    }
+
+    /// 20 positions in seven rows.
+    static func sevenRows(at now: Date) -> StubResponse {
+        let layout: [[String?]] = [
+            ["LC1", "LC2", "LC3", nil, "SUP"], ["GC1", "GC2", "GC3"], ["CD", "FD", nil, "TMU"], ["DR1", "DR2", "DR3"],
+            [nil, "DR4", "DR5"], ["AR1", "AR2"], ["AR3", "AR4", "AR5"],
+        ]
+        return facility("Testfield", areas: [(
+            "A", layout.joined().compactMap { $0 }, team(at: now, for: "LC1", area: "A")
+        )], teams: [BoardJSON.team(3, "WM", "HD")], layouts: ["A": layout])
+    }
+
+    /// WM instructs HD, who has no app.
+    private static func team(at now: Date, for position: String, area: String) -> [String] {
+        [("WM", "Wren Marlow", true), ("HD", "Hale Dunmore", false)].map { initials, name, app in
+            person(initials, name, "PAGED_BACK", minutes: 33, at: now, page: "10:20", for: position, app: app, area: area)
+        }
     }
 
     /// Nobody is paged and nothing is planned.

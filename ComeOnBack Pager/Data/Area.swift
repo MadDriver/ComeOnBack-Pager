@@ -11,24 +11,24 @@ struct Area: Identifiable {
     var id: String { name }
     var name: String
     var facility: String?
-    /// The positions to choose from. The server's list can hold blank entries, left over from
-    /// a fixed grid; as buttons they would be empty and page someone to no position.
-    var positions: [String]
+    /// The positions to choose from, and where each of them is.
+    var grid: PositionGrid
     var controllers: [Controller]
 }
 
 extension Area: Decodable {
     enum CodingKeys: String, CodingKey {
-        case name, facility, positions, controllers
+        case name, facility, positions, layout, controllers
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         facility = try? c.decode(String.self, forKey: .facility)
-        positions = ((try? c.decode([String?].self, forKey: .positions)) ?? [])
-            .compactMap { $0 }
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        grid = PositionGrid(
+            positions: (try? c.decode([String?].self, forKey: .positions)) ?? [],
+            layout: try? c.decode([[String?]].self, forKey: .layout)
+        )
         controllers = (try? c.decode(LossyArray<Controller>.self, forKey: .controllers))?.elements ?? []
     }
 }
