@@ -55,6 +55,41 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertFalse(text.contains("WM + HD"), text)
     }
 
+    func testEverySplitButtonSaysWhatHappensToTheTrainee() async throws {
+        let viewModel = await loaded()
+        let offLC2 = "GH off LC2", cancelled = "cancel HD's page"
+        for (instructor, words) in [("WM", cancelled), ("MW", offLC2)] {
+            let team = try XCTUnwrap(viewModel.teamUnits.first { $0.ojti.initials == instructor })
+            try stage.show(NavigationStack { PagingView(target: .team(team)) }.environmentObject(viewModel))
+            let text = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+            XCTAssertTrue(text.contains("Split team"), text)
+            XCTAssertTrue(text.contains(words), text)
+        }
+        try stage.show(PairTeamView().environmentObject(viewModel), on: .largest)
+        let text = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+        XCTAssertTrue(text.contains(offLC2), text)
+        XCTAssertTrue(text.contains(cancelled), text)
+    }
+
+    /// The page may have reached them already, so it isn't cancelled before somebody has answered.
+    func testCancellingATraineesPageAsksFirst() async throws {
+        let viewModel = await loaded()
+        let team = try XCTUnwrap(viewModel.teamUnits.first { $0.ojti.initials == "WM" })
+        var split = 0
+        try stage.show(SplitTeamButton(unit: team, asking: true) { _ in split += 1 })
+        for _ in 0..<100 where stage.presented == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        let question = try XCTUnwrap(stage.presented, "Nothing asks before a page is cancelled")
+        if let alert = question as? UIAlertController {
+            XCTAssertEqual(alert.title, "Split WM and HD?")
+            XCTAssertEqual(alert.message, "Page for HD is cancelled. HD will be Available.")
+            XCTAssertTrue(alert.actions.contains { $0.title == "Split team" && $0.style == .default })
+        } else {
+            let text = try await stage.buttons().text
+            for words in ["Split WM and HD?", "Page for HD is cancelled"] { XCTAssertTrue(text.contains(words), text) }
+        }
+        XCTAssertEqual(split, 0, "Split before anybody answered")
+    }
+
     func testAssigningAPlanSaysWhomToCall() async throws {
         let viewModel = await loaded()
         let hole = try XCTUnwrap(viewModel.plannedPositions.first { $0.controllerInitials == nil })

@@ -67,16 +67,10 @@ struct PairTeamView: View {
                             HStack {
                                 TeamLabel(unit: unit)
                                 Spacer()
-                                Button {
+                                SplitTeamButton(unit: unit) { unit in
                                     Task { await pagingVM.perform(.splitTeam(unit)) }
-                                } label: {
-                                    Label("Split team", systemImage: "person.2.slash")
-                                        .frame(minHeight: 44)
                                 }
-                                .buttonStyle(.bordered)
-                                .tint(.primary)
                                 .disabled(pagingVM.isRunning(.splitTeam(unit)))
-                                .accessibilityLabel("Split \(unit.ojti.initials) and \(unit.trainee.initials)")
                             }
                             .padding(.horizontal)
                             .padding(.vertical, Spacing.xs)

@@ -30,8 +30,8 @@ final class BoardRenderingTests: XCTestCase {
             controllers: [
                 BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", for: "LC2", name: "Alexandria Bartholomew-Kensington"),
                 BoardJSON.controller("CD", "AVAILABLE", name: "Chris Dunn"),
-                BoardJSON.controller("WM", "PAGED_BACK", page: "10:20", for: "LC1"),
-                BoardJSON.controller("HD", "PAGED_BACK", page: "10:20", for: "LC1"),
+                BoardJSON.controller("WM", "PAGED_BACK", page: "10:20", for: "LC1", rev: "wm"),
+                BoardJSON.controller("HD", "PAGED_BACK", page: "10:20", for: "LC1", rev: "hd"),
                 BoardJSON.controller("OP", "ON_POSITION", on: "LC1", name: "Olivia Parker"),
                 BoardJSON.controller("MW", "ON_POSITION", on: "LC2"),
                 BoardJSON.controller("GH", "ON_POSITION", on: "LC2"),

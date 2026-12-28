@@ -160,6 +160,10 @@ final class ScreenPictureTests: XCTestCase {
         try await keep(
             NavigationStack { PagingView(target: .team(onPosition)) }.environmentObject(viewModel), "form-team-on-position"
         )
+        for (team, name) in [(paged, "form-team-paged"), (onPosition, "form-team-on-position")] {
+            try stage.show(NavigationStack { PagingView(target: .team(team)) }.environmentObject(viewModel), text: .accessibility5)
+            try await stage.keep("\(name)-dark-1024-largest-text")
+        }
     }
 
     func testPlanForms() async throws {
@@ -185,6 +189,11 @@ final class ScreenPictureTests: XCTestCase {
         let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
         await viewModel.refresh()
         try await keep(PairTeamView().environmentObject(viewModel), "teams")
+        // The teams are below the chips there, and off the picture.
+        try stage.show(PairTeamView().environmentObject(viewModel), on: .largest)
+        try await stage.keep("teams-dark-1376")
+        let paged = try XCTUnwrap(viewModel.teamUnits.first { $0.ojti.initials == "WM" })
+        try await keep(SplitTeamButton(unit: paged, asking: true) { _ in }, "split-question")
 
         server.write = .http(200, """
             [{"id":1,"text":"Call the desk","phoneNumber":"555-0100","sortOrder":1},
@@ -276,6 +285,7 @@ enum Invented {
     ) -> String {
         var fields = [
             #""initials":"\#(initials)","name":"\#(name)","status":"\#(status)","registered":\#(app),"area":"\#(area)""#,
+            #""rev":"\#(initials)-\#(status)""#,
         ]
         if status != "NOT_SIGNED_IN" {
             fields.append(#""atTime":"\#(stamp(now.addingTimeInterval(Double(-minutes * 60))))""#)

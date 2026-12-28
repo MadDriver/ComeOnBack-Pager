@@ -245,28 +245,38 @@ struct PagingView: View {
     /// the primary page button.
     @ViewBuilder
     private var teamSecondaryActions: some View {
-        HStack(spacing: Spacing.xl) {
-            Button {
-                performThenClose(.moveOnPosition(targetAsOpened, position: beBackPosition))
-            } label: {
-                Label("Move on position", systemImage: "arrowshape.left")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.xl) {
+                moveOnButton
+                splitButton(minHeight: nil)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .disabled(teamActionInFlight)
-
-            Button {
-                split()
-            } label: {
-                Label("Split team", systemImage: "person.2.slash")
+            VStack(spacing: Spacing.md) {
+                moveOnButton
+                splitButton(minHeight: nil)
             }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.large)
-            .disabled(teamActionInFlight)
         }
         // Clear of "Cancel page" above.
         .padding(.top, Spacing.xl)
+    }
+
+    private var moveOnButton: some View {
+        Button {
+            performThenClose(.moveOnPosition(targetAsOpened, position: beBackPosition))
+        } label: {
+            Label("Move on position", systemImage: "arrowshape.left")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .disabled(teamActionInFlight)
+    }
+
+    @ViewBuilder
+    private func splitButton(minHeight: CGFloat?) -> some View {
+        if case .team(let unit) = targetAsOpened {
+            SplitTeamButton(unit: unit, minHeight: minHeight) { performThenClose(.splitTeam($0)) }
+                .controlSize(.large)
+                .disabled(teamActionInFlight)
+        }
     }
 
     /// Teams-only: shown when the team is plugged in together — move off / split.
@@ -289,17 +299,8 @@ struct PagingView: View {
             .buttonStyle(.main)
             .controlSize(.large)
             .disabled(teamActionInFlight)
-            Button {
-                split()
-            } label: {
-                Label("Split team", systemImage: "person.2.slash")
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.bordered)
-            .tint(.primary)
-            .controlSize(.large)
-            .disabled(teamActionInFlight)
-            .padding(.top, Spacing.xl)
+            splitButton(minHeight: 44)
+                .padding(.top, Spacing.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -403,11 +404,6 @@ extension PagingView {
         }
 
         performThenClose(.page(targetAsOpened, BeBack(timeString: beBackTime, dueAt: beBackAt, forPosition: beBackPosition)))
-    }
-
-    private func split() {
-        guard case .team(let unit) = targetAsOpened else { return }
-        performThenClose(.splitTeam(unit))
     }
 
     /// Run a write and close the screen only if it went through.
