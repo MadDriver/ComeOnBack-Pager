@@ -20,12 +20,7 @@ struct PairTeamView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 90))]
 
-    /// Signed-in controllers not already on a team — the only valid pairing candidates.
-    private var unteamed: [Controller] {
-        pagingVM.signedIn
-            .filter { pagingVM.team(forInitials: $0.initials) == nil }
-            .sorted { $0.initials < $1.initials }
-    }
+    private var unteamed: [Controller] { pagingVM.unteamed }
 
     private var pairAction: ConsoleAction? {
         guard let ojti = ojti.flatMap(pagingVM.getController(withInitials:)),
@@ -75,6 +70,8 @@ struct PairTeamView: View {
                             .padding(.horizontal)
                             .padding(.vertical, Spacing.xs)
                         }
+                        // A pick leaves the other list, which can move the rows as well.
+                        .ignoresEarlyTaps(restartingOn: pagingVM.teamsOrder + ["picked", ojti ?? "", trainee ?? ""])
                     }
                 }
                 .padding(.top)
