@@ -245,29 +245,23 @@ struct PagingView: View {
     /// the primary page button.
     @ViewBuilder
     private var teamSecondaryActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.xl) {
-                moveOnButton
-                splitButton(minHeight: nil)
+        // In one row at every text size: a second one would push the form off the screen. The
+        // longer words on "Split team" shrink instead.
+        HStack(spacing: Spacing.xl) {
+            Button {
+                performThenClose(.moveOnPosition(targetAsOpened, position: beBackPosition))
+            } label: {
+                Label("Move on position", systemImage: "arrowshape.left")
             }
-            VStack(spacing: Spacing.md) {
-                moveOnButton
-                splitButton(minHeight: nil)
-            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(teamActionInFlight)
+            .layoutPriority(1)
+
+            splitButton(minHeight: nil)
         }
         // Clear of "Cancel page" above.
         .padding(.top, Spacing.xl)
-    }
-
-    private var moveOnButton: some View {
-        Button {
-            performThenClose(.moveOnPosition(targetAsOpened, position: beBackPosition))
-        } label: {
-            Label("Move on position", systemImage: "arrowshape.left")
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
-        .disabled(teamActionInFlight)
     }
 
     @ViewBuilder

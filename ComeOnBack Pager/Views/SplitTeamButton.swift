@@ -30,6 +30,7 @@ struct SplitTeamButton: View {
             if unit.splitWarning == nil { split(unit) } else { askingAbout = unit }
         } label: {
             Label(unit.splitTitle, systemImage: "person.2.slash")
+                .shrinksToFit()
                 .frame(minHeight: minHeight)
         }
         .buttonStyle(.bordered)
