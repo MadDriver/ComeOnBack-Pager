@@ -447,6 +447,8 @@ final class PagingViewModel: ObservableObject {
 
     private func offerUndo(of action: ConsoleAction, from before: Facility?) {
         let revs = revsOnceOff.removeValue(forKey: action.id)
+        // None for a split that took the trainee off: back on with their time and back in the team
+        // are two writes, and if only the first got through they would work there without a team.
         guard case .moveOffPosition(let target) = action, let before,
               var off = OffPosition(target, on: before, revs: revs) else { return }
         // They were off already, so it was somebody else, and perhaps from another position.
@@ -639,7 +641,8 @@ final class PagingViewModel: ObservableObject {
         case .pairTeam(let ojti, let trainee):
             try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
         case .splitTeam(let unit):
-            try await api.splitTeam(id: unit.id)
+            // Moves the trainee too, so refused if either of them has changed by now.
+            try await api.splitTeam(id: unit.id, seen: revs(of: [unit.ojti, unit.trainee]))
         case .createPlan(let position, let time, _, _, let overwrite, _):
             try await api.createPlanned(position: position, time: time, overwrite: overwrite)
         case .assignPlan(let plan, .controller(let controller)):

@@ -58,7 +58,14 @@ extension ConsoleAction {
         case .pairTeam(let ojti, let trainee):
             return board.trainingTeams.contains { $0.ojti == ojti.initials && $0.trainee == trainee.initials }
         case .splitTeam(let unit):
-            return !board.trainingTeams.contains { $0.id == unit.id }
+            guard !board.trainingTeams.contains(where: { $0.id == unit.id }) else { return false }
+            guard let effect = unit.splitEffect else { return true }
+            // The instructor's sign-out ends a team too, but leaves the trainee where they are.
+            guard let trainee = board.current(unit.trainee) else { return false }
+            switch effect {
+            case .offPosition: return trainee.status != .ON_POSITION && trainee.status != .unknown
+            case .pageCancelled: return trainee.status != .PAGED_BACK && trainee.beBack == nil
+            }
         case .createPlan(let position, let time, _, let existing, _, _):
             guard let plan = board.plan(forPosition: position), plan.id != existing?.id else { return false }
             return displayTime(plan.time) == displayTime(time)

@@ -104,6 +104,21 @@ final class ActionStandingTests: XCTestCase {
 
         let unit = TeamUnit(team: together.trainingTeams[0], ojti: together.allControllers[0], trainee: together.allControllers[1])
         check(.splitTeam(unit), askedOn: together, doneOn: apart, changedOn: try board([onPosition, cd], teams: [team]))
+
+        // The trainee is moved as well, so the end of the team alone doesn't show it as done.
+        func trainee(_ status: String, page: String? = nil, on position: String? = nil) -> String {
+            BoardJSON.controller("CD", status, page: page, on: position, rev: "cd")
+        }
+        for (before, later) in [
+            (trainee("ON_POSITION", on: "LC2"), trainee("PAGED_BACK", page: "SOON")), (trainee("PAGED_BACK", page: "SOON"), trainee("ON_POSITION", on: "LC2")),
+        ] {
+            let asked = try board([available, before], teams: [team])
+            let unit = TeamUnit(team: asked.trainingTeams[0], ojti: asked.allControllers[0], trainee: asked.allControllers[1])
+            check(.splitTeam(unit), askedOn: asked, doneOn: try board([available, trainee("AVAILABLE")]),
+                  changedOn: try board([available, before]), try board([available, later], teams: [team]), try board([available]))
+            XCTAssertEqual(ConsoleAction.splitTeam(unit).standing(on: try board([available, later])), .done, "Moved again since")
+        }
+
         let page = BeBack(timeString: "SOON")
         let abSoon = BoardJSON.controller("AB", "PAGED_BACK", page: "SOON")
         let cdSoon = BoardJSON.controller("CD", "PAGED_BACK", page: "SOON")

@@ -206,9 +206,11 @@ final class APIClient: @unchecked Sendable {
         _ = try await send(path: "teams", method: "POST", body: ["ojti": ojti, "trainee": trainee])
     }
 
-    /// `DELETE /teams/{id}` — split; member statuses unchanged.
-    func splitTeam(id: Int) async throws {
-        _ = try await send(path: "teams/\(id)", method: "DELETE")
+    /// `DELETE /teams/{id} {seen?}` — split. A trainee on position also goes off it, and a paged
+    /// one's page is cancelled; the instructor stays as they are. Older servers move nobody and
+    /// ignore `seen`.
+    func splitTeam(id: Int, seen: [String: String]? = nil) async throws {
+        _ = try await send(path: "teams/\(id)", method: "DELETE", body: seen.map { ["seen": ["people": $0]] })
     }
 
     /// `POST /teams/{id}/beback {time, forPosition?}` — page both members (201).
