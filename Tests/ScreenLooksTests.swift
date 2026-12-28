@@ -71,6 +71,34 @@ final class ScreenLooksTests: XCTestCase {
         XCTAssertTrue(text.contains(cancelled), text)
     }
 
+    /// Another console pages them, and cancels it again, while the form is open.
+    func testTheSplitButtonFollowsTheBoardWhileTheFormIsOpen() async throws {
+        func board(_ status: String, page: String? = nil, on position: String? = nil) -> StubResponse {
+            BoardJSON.board(controllers: ["WM", "HD"].map {
+                BoardJSON.controller($0, status, page: page, on: position, rev: "\($0)-\(status)")
+            }, teams: [BoardJSON.team(3, "WM", "HD")])
+        }
+        let viewModel = PagingViewModel(api: server.makeClient(), now: { [now] in now })
+        server.board = board("AVAILABLE")
+        await viewModel.refresh()
+        let team = try XCTUnwrap(viewModel.teamUnits.first)
+        try stage.show(NavigationStack { PagingView(target: .team(team)) }.environmentObject(viewModel))
+        let before = try await stage.buttons().text
+        XCTAssertTrue(before.contains("Split team"), before)
+        XCTAssertFalse(before.contains("HD's page"), before)
+
+        server.board = board("PAGED_BACK", page: "10:20")
+        await viewModel.refresh()
+        let paged = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+        XCTAssertTrue(paged.contains("cancel HD's page"), paged)
+
+        server.board = board("AVAILABLE")
+        await viewModel.refresh()
+        let after = try await stage.buttons().text.replacingOccurrences(of: "\u{2019}", with: "'")
+        XCTAssertTrue(after.contains("Split team"), after)
+        XCTAssertFalse(after.contains("HD's page"), after)
+    }
+
     /// The page may have reached them already, so it isn't cancelled before somebody has answered.
     func testCancellingATraineesPageAsksFirst() async throws {
         let viewModel = await loaded()

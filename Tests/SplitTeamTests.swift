@@ -107,6 +107,23 @@ final class SplitTeamTests: XCTestCase {
         XCTAssertTrue(try explanation().contains("Changed since your board was last updated: HD. Nothing was done."))
     }
 
+    /// Paged elsewhere, and this board hasn't heard of it: no question came up, so only the
+    /// server can notice. The next tap asks.
+    func testAPageThatThisBoardDoesNotShowYetIsNotCancelled() async throws {
+        let unit = try await unit(BoardJSON.controller("WM", "AVAILABLE", rev: "wm"), hdOff)
+        XCTAssertNil(unit.splitWarning)
+        let paged = board(wmPaged, hdPaged, teams: [team])
+        server.onWrite = { [server] in server!.board = paged }
+        server.write = .error(
+            409, code: "changed", message: "Changed since your board was last updated: WM, HD. Nothing was done."
+        )
+        let done = await viewModel.perform(.splitTeam(unit))
+        XCTAssertFalse(done)
+        XCTAssertEqual(server.writes.last?.body, ["seen": ["people": ["WM": "wm", "HD": "hd-off"]]])
+        XCTAssertEqual(viewModel.failures.map(\.title), ["Not done: split WM and HD"])
+        XCTAssertEqual(viewModel.teamUnits.first?.splitWarning, "Page for HD is cancelled. HD will be Available.")
+    }
+
     /// The question stayed open while the page was taken away and another one sent.
     func testAYesToAnOlderQuestionSendsNothing() async throws {
         let unit = try await unit(wmPaged, hdPaged)

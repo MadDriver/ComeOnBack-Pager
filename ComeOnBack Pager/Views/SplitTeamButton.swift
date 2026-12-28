@@ -9,7 +9,7 @@
 import SwiftUI
 
 struct SplitTeamButton: View {
-    /// What is sent and what the button says, so it has to be the team as the form opened on it.
+    /// As the board has them now. What the button says is what a tap does.
     let unit: TeamUnit
     let minHeight: CGFloat?
     let split: (TeamUnit) -> Void
@@ -35,6 +35,8 @@ struct SplitTeamButton: View {
         }
         .buttonStyle(.bordered)
         .tint(.primary)
+        // A finger on its way to "Split team" must not take somebody off position.
+        .ignoresEarlyTaps(restartingOn: unit.splitTitle)
         .accessibilityLabel(unit.splitSpoken)
         .confirmationDialog(
             "Split \(unit.names)?",
