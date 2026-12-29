@@ -377,7 +377,8 @@ final class PagingViewModel: ObservableObject {
         // The board on screen can be from before they were even off position.
         if case .putBack = action { checksBoard = true }
         return await run(
-            action, openedOn: openedOn, deadline: action.deadline(on: clock, now: now()), checkingBoardFirst: checksBoard
+            action, openedOn: openedOn, deadline: action.deadline(on: clock, now: now()),
+            teamsShown: openedOn?.trainingTeams, checkingBoardFirst: checksBoard
         )
     }
 
@@ -386,7 +387,10 @@ final class PagingViewModel: ObservableObject {
     @discardableResult
     func retry(_ failure: ActionFailure) async -> Bool {
         guard advice(for: failure) == .retry else { return false }
-        return await run(failure.action, deadline: failure.deadline, checkingBoardFirst: true, isRetry: true)
+        return await run(
+            failure.action, deadline: failure.deadline, teamsShown: failure.teamsShown,
+            checkingBoardFirst: true, isRetry: true
+        )
     }
 
     func advice(for failure: ActionFailure) -> FailureAdvice {
@@ -440,10 +444,14 @@ final class PagingViewModel: ObservableObject {
     }
 
     private func run(
-        _ action: ConsoleAction, openedOn: Facility? = nil, deadline: Date?, checkingBoardFirst: Bool, isRetry: Bool = false
+        _ action: ConsoleAction, openedOn: Facility? = nil, deadline: Date?, teamsShown: [TrainingTeam]?,
+        checkingBoardFirst: Bool, isRetry: Bool = false
     ) async -> Bool {
         guard running.insert(action.id).inserted else { return false }
-        defer { running.remove(action.id) }
+        defer {
+            running.remove(action.id)
+            if let index = failures.firstIndex(where: { $0.id == action.id }) { failures[index].teamsShown = teamsShown }
+        }
 
         let seen = seen(by: action, openedOn: openedOn, isRetry: isRetry)
         if checkingBoardFirst, let blocked = await reasonNotToSend(action, seen: seen, deadline: deadline, isRetry: isRetry) {
@@ -451,7 +459,7 @@ final class PagingViewModel: ObservableObject {
         }
         let version = etag, before = facility, updates = boardUpdates
         let wasInDoubt = failure(for: action)?.outcomeUnknown == true
-        if let change = teamsThatWouldEnd(with: action, since: openedOn) {
+        if let change = teamsThatWouldEnd(with: action, otherThan: teamsShown) {
             record(ActionFailure(
                 action: action, reason: Self.nothingSent(inDoubt: wasInDoubt), code: "changed", outcomeUnknown: wasInDoubt,
                 date: now(), deadline: deadline, onlyAtVersion: wasInDoubt ? version : nil, seen: seen,
@@ -506,12 +514,12 @@ final class PagingViewModel: ObservableObject {
 
     /// A sign-out also ends a team. One made while the form was open has not been decided about:
     /// a server that compares `seen` notices, an older one doesn't.
-    private func teamsThatWouldEnd(with action: ConsoleAction, since opened: Facility?) -> String? {
-        guard case .signOut(let leaving, _) = action, let opened, let facility else { return nil }
+    private func teamsThatWouldEnd(with action: ConsoleAction, otherThan shown: [TrainingTeam]?) -> String? {
+        guard case .signOut(let leaving, _) = action, let shown, let facility else { return nil }
         let initials = Set(leaving.map(\.initials))
         let made = facility.trainingTeams.filter { team in
             initials.contains(team.ojti) != initials.contains(team.trainee)
-                && !opened.trainingTeams.contains { $0.id == team.id }
+                && !shown.contains { $0.id == team.id }
         }
         return made.isEmpty ? nil : made.map { "\($0.ojti) and \($0.trainee) are now a team" }.joined(separator: ", ")
     }

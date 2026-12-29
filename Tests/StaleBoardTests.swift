@@ -449,4 +449,32 @@ final class StaleBoardTests: XCTestCase {
         let both = await viewModel.perform(.signOut([ab, cd], attempt: UUID()), openedOn: opened)
         XCTAssertTrue(both)
     }
+
+    /// "Send again" on the banner, against a server that compares nothing.
+    func testSendingASignOutAgainDoesNotEndATeamNobodyWasShown() async throws {
+        for lostAnswer in [true, false] {
+            let server = StubServer(), clock = MovableClock(localTime(10, 0))
+            let viewModel = PagingViewModel(api: server.makeClient(), now: { clock.now })
+            let two = [BoardJSON.controller("AB", "AVAILABLE"), BoardJSON.controller("CD", "AVAILABLE")]
+            server.board = BoardJSON.board(controllers: two)
+            await viewModel.refresh()
+            let opened = viewModel.facility
+            let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+            (server.board, server.write) = (.offline, .offline)
+            if !lostAnswer { clock.now.addTimeInterval(60) } // an old board is checked first, so nothing goes out
+            await viewModel.perform(.signOut([ab], attempt: UUID()), openedOn: opened)
+            let before = server.writes.count
+            XCTAssertEqual(before, lostAnswer ? 1 : 0)
+
+            server.write = .ok
+            server.board = BoardJSON.board(controllers: two, teams: [BoardJSON.team(3, "AB", "CD")])
+            let sent = await viewModel.retry(try XCTUnwrap(viewModel.failures.first))
+
+            XCTAssertFalse(sent)
+            XCTAssertEqual(server.writes.count, before)
+            let failure = try XCTUnwrap(viewModel.failures.first)
+            XCTAssertEqual(failure.change, "AB and CD are now a team")
+            XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
+        }
+    }
 }
