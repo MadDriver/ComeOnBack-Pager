@@ -45,6 +45,8 @@ struct Controller: Identifiable {
     /// v3-only display fields (may be absent on older payloads).
     var name: String? = nil
     var position: String? = nil
+    /// Whether their page went out. Nil from an older server too.
+    var page: PageStatus? = nil
     /// The server's mark for the state shown here, to send back with a write that must not go
     /// through once that has changed. Nil from an older server.
     var rev: String? = nil
@@ -61,6 +63,7 @@ extension Controller: Decodable {
         case signInTime
         case name
         case position
+        case page
         case rev
         case areaString = "area"
     }
@@ -79,6 +82,7 @@ extension Controller: Decodable {
         areaString = (try? c.decode(String.self, forKey: .areaString)) ?? ""
         name = try? c.decode(String.self, forKey: .name)
         position = try? c.decode(String.self, forKey: .position)
+        page = try? c.decode(PageStatus.self, forKey: .page)
         rev = try? c.decode(String.self, forKey: .rev)
         atTime = ISO8601Time.date(from: try? c.decode(String.self, forKey: .atTime))
         signInTime = ISO8601Time.date(from: try? c.decode(String.self, forKey: .signInTime))

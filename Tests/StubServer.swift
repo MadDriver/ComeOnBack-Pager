@@ -39,6 +39,7 @@ final class StubServer: @unchecked Sendable {
     private var writeResponse: StubResponse = .ok
     private var gate: DispatchSemaphore?
     private var boardGateValue: DispatchSemaphore?
+    private var writeAnswer: (@Sendable (RecordedRequest) -> StubResponse)?
     private var writeHook: (@Sendable () -> Void)?
     private var refusedTokens: [String: StubResponse] = [:]
     private var refusalHook: (@Sendable (RecordedRequest) -> Void)?
@@ -52,6 +53,11 @@ final class StubServer: @unchecked Sendable {
     var write: StubResponse {
         get { lock.withLock { writeResponse } }
         set { lock.withLock { writeResponse = newValue } }
+    }
+    /// When set, the answer to a write depends on what it says; `write` counts no more.
+    var answerWrite: (@Sendable (RecordedRequest) -> StubResponse)? {
+        get { lock.withLock { writeAnswer } }
+        set { lock.withLock { writeAnswer = newValue } }
     }
     /// When set, a write waits for a signal before it is answered.
     var writeGate: DispatchSemaphore? {
@@ -107,7 +113,7 @@ final class StubServer: @unchecked Sendable {
             return (writeResponse, self.gate)
         }
         gate?.wait()
-        return response
+        return answerWrite?(request) ?? response
     }
 
     func makeClient(

@@ -28,6 +28,19 @@ enum ISO8601Time {
     static func string(from date: Date) -> String { plain.string(from: date) }
 }
 
+/// The `Date` header of an answer: "Thu, 24 Dec 2026 10:00:16 GMT".
+enum HTTPTime {
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return f
+    }()
+
+    static func date(from string: String?) -> Date? { string.flatMap(formatter.date) }
+}
+
 extension Date {
     func relative(to now: Date = Date()) -> String {
         let delta = Int(now.timeIntervalSince(self))

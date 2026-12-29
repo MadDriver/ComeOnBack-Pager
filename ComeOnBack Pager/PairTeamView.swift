@@ -15,6 +15,9 @@ struct PairTeamView: View {
 
     @State private var ojti: String?
     @State private var trainee: String?
+    /// The board when this opened: the people are sent as it had them, so that what another
+    /// console did meanwhile is noticed.
+    @State private var openedOn: Facility?
     /// The splits tried here: one that turns out to have worked closes the screen as well.
     @State private var splits: [ConsoleAction] = []
 
@@ -23,9 +26,13 @@ struct PairTeamView: View {
     private var unteamed: [Controller] { pagingVM.unteamed }
 
     private var pairAction: ConsoleAction? {
-        guard let ojti = ojti.flatMap(pagingVM.getController(withInitials:)),
-              let trainee = trainee.flatMap(pagingVM.getController(withInitials:)) else { return nil }
+        guard let ojti = ojti.flatMap(asOpened), let trainee = trainee.flatMap(asOpened) else { return nil }
         return .pairTeam(ojti: ojti, trainee: trainee)
+    }
+    /// Somebody who has signed in since is as the board has them: they were not to be picked before.
+    private func asOpened(_ initials: String) -> Controller? {
+        guard let now = pagingVM.getController(withInitials: initials) else { return nil }
+        return openedOn?.current(now).flatMap { $0.status == .NOT_SIGNED_IN ? nil : $0 } ?? now
     }
     private var pairing: Bool { pairAction.map(pagingVM.isRunning) ?? false }
     private var pairTitle: String {
@@ -77,6 +84,7 @@ struct PairTeamView: View {
                 .padding(.top)
             }
             .actionBanners(ownActions: [pairAction].compactMap { $0 } + splits) { dismiss() }
+            .onAppear { openedOn = openedOn ?? pagingVM.facility }
             .navigationTitle("Teams")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -107,7 +115,7 @@ struct PairTeamView: View {
     private func pair() {
         guard let pairAction else { return }
         Task {
-            if await pagingVM.perform(pairAction) { dismiss() }
+            if await pagingVM.perform(pairAction, openedOn: openedOn) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 

@@ -50,9 +50,7 @@ final class PagingViewModel: ObservableObject {
     /// Those already tapped: they stay until their answer is there.
     private var undoing: Set<UUID> = []
     private var awaitingBoard: [ConsoleAction] = []
-    /// What the server answered to a move off position or a split, by action, until `offerUndo`
-    /// takes it.
-    private var revsOnceOff: [String: [String: String]] = [:]
+    private var ownChanges = OwnChanges()
 
     // Fetches are numbered in the order they start. One that started before the latest
     // write finished, or before a fetch already shown, carries an older board.
@@ -63,6 +61,8 @@ final class PagingViewModel: ObservableObject {
     /// Last strong validator; sent as `If-None-Match` so an unchanged tick is a cheap 304.
     /// The server moves it with every accepted write.
     private var etag: String? = nil
+    /// The server's clock at the latest fetch. Nil if it didn't say.
+    @Published private(set) var serverTime: Date? = nil
     /// When the board on screen was asked for, not when it arrived: the iPad may have slept
     /// in between.
     @Published private var boardDate: Date? = nil
@@ -104,9 +104,13 @@ final class PagingViewModel: ObservableObject {
         do {
             let result = try await api.getStatus(etag: etag)
             guard fetch >= oldestUsableFetch else { return newestShownFetch > fetch }
-            if case .modified(let facility, let newEtag) = result {
+            switch result {
+            case .modified(let facility, let newEtag, let serverTime):
                 self.facility = facility
                 self.etag = newEtag
+                self.serverTime = serverTime
+            case .notModified(let serverTime):
+                self.serverTime = serverTime
             }
             boardDate = started
             newestShownFetch = fetch
@@ -302,8 +306,10 @@ final class PagingViewModel: ObservableObject {
     /// The rows of both lists, top to bottom, and for a team whom its phone button is for.
     /// While this stays the same a tap aimed at a row or its button still lands where it was
     /// aimed, whatever else a refresh brought.
+    /// A line that says a page wasn't sent makes its row a little higher.
     var boardOrder: [String] {
-        onPositionItems.map(\.id) + ["available"] + availableItems.map { row in
+        let notices = PageNotice.all(for: facility?.allControllers ?? [], serverTime: serverTime).map(\.text)
+        return onPositionItems.map(\.id) + ["available"] + notices + availableItems.map { row in
             // Once the first of two without the app is reached, the button is the other's.
             guard case .team(let unit, _) = row, let toCall = unit.stillToCall.first else { return row.id }
             return "\(row.id) call \(toCall.initials)"
@@ -344,15 +350,18 @@ final class PagingViewModel: ObservableObject {
 
     /// Run a write from the UI. Returns true only when the server accepted it or the board
     /// shows it; anything else is recorded in `failures`, so no caller can drop one
-    /// silently. A second call for an action already in flight is ignored.
+    /// silently. A second call for an action already in flight is ignored. `openedOn` is the
+    /// board that a form opened on, if this comes from one.
     @discardableResult
-    func perform(_ action: ConsoleAction) async -> Bool {
+    func perform(_ action: ConsoleAction, openedOn: Facility? = nil) async -> Bool {
         var checksBoard = mayHaveGoneThrough(action) || outdatedBoardDate != nil
         // A form can have been open while the board changed underneath it.
         checksBoard = checksBoard || standing(of: action) != .unchanged
         // The board on screen can be from before they were even off position.
         if case .putBack = action { checksBoard = true }
-        return await run(action, deadline: action.deadline(on: clock, now: now()), checkingBoardFirst: checksBoard)
+        return await run(
+            action, openedOn: openedOn, deadline: action.deadline(on: clock, now: now()), checkingBoardFirst: checksBoard
+        )
     }
 
     /// Send a failed write again, but only if the board, fetched afresh, shows that it is
@@ -368,12 +377,21 @@ final class PagingViewModel: ObservableObject {
         if let deadline = failure.deadline, let time = failure.action.clockTime, now() >= deadline {
             return .timePassed(time.stringValue)
         }
-        if failure.code == "plan_exists" { return .boardChanged } // refused again without overwriting
+        // Refused again without overwriting, or for as long as it says that nothing has changed.
+        if failure.code == "plan_exists" || failure.code == "changed" { return .boardChanged }
         if let facility, failure.action.standing(on: facility) == .changed { return .boardChanged }
-        if let version = failure.onlyAtVersion, version != etag {
+        if hasMovedOn(since: failure) {
             return failure.outcomeUnknown ? .mayBeUndone : .boardChanged
         }
         return .retry
+    }
+
+    /// Whether the board has changed in a way that may hide what became of it. With `seen` only
+    /// those it is about count: every write to one of them shows in their marks.
+    private func hasMovedOn(since failure: ActionFailure) -> Bool {
+        guard let version = failure.onlyAtVersion else { return false }
+        guard let seen = failure.seen, let facility else { return version != etag }
+        return !facility.isStill(seen)
     }
 
     func failure(for action: ConsoleAction) -> ActionFailure? {
@@ -404,42 +422,73 @@ final class PagingViewModel: ObservableObject {
     }
 
     private func run(
-        _ action: ConsoleAction, deadline: Date?, checkingBoardFirst: Bool, isRetry: Bool = false
+        _ action: ConsoleAction, openedOn: Facility? = nil, deadline: Date?, checkingBoardFirst: Bool, isRetry: Bool = false
     ) async -> Bool {
         guard running.insert(action.id).inserted else { return false }
         defer { running.remove(action.id) }
 
-        if checkingBoardFirst, let blocked = await reasonNotToSend(action, deadline: deadline, isRetry: isRetry) {
+        let seen = seen(by: action, openedOn: openedOn, isRetry: isRetry)
+        if checkingBoardFirst, let blocked = await reasonNotToSend(action, seen: seen, deadline: deadline, isRetry: isRetry) {
             return blocked == .alreadyDone
         }
         let version = etag, before = facility
+        let wasInDoubt = failure(for: action)?.outcomeUnknown == true
         do {
-            try await send(action)
+            let answer = try await send(action, seen: seen)
+            if let seen, let answer { ownChanges.add(sent: seen, answer: answer) }
             boardIsBehind()
             wasAccepted(action)
-            offerUndo(of: action, from: before)
+            offerUndo(of: action, from: before, revs: answer?.people)
             return true
         } catch {
             boardIsBehind()
             logger.error("\(action.summary): \(error)")
             let apiError = error as? APIError
+            let isRefused = apiError?.code == "changed"
             let outcomeUnknown = apiError?.outcomeUnknown ?? true
+            if let seen, let current = apiError?.current { facility = facility?.updated(with: current, about: seen) }
             record(ActionFailure(
                 action: action,
-                reason: apiError?.userMessage ?? "Something went wrong.",
+                reason: isRefused ? Self.nothingSent(inDoubt: wasInDoubt) : apiError?.userMessage ?? "Something went wrong.",
                 code: apiError?.code,
-                outcomeUnknown: outcomeUnknown,
+                // A refusal now says nothing about an earlier try.
+                outcomeUnknown: outcomeUnknown || wasInDoubt,
                 date: now(),
                 deadline: deadline,
-                onlyAtVersion: outcomeUnknown ? version : nil
+                onlyAtVersion: outcomeUnknown || wasInDoubt ? version : nil,
+                seen: seen,
+                change: isRefused ? facility.flatMap { action.change(on: $0, seen: seen) } : nil
             ))
             if apiError?.isTerminal == true { return false }
             // The server's state decides, not the lost or refused reply.
-            guard await refresh(), standing(of: action) == .done else { return false }
+            guard await refresh() else { return false }
+            guard standing(of: action) == .done else {
+                if isRefused { sayWhatChanged(for: action) }
+                return false
+            }
             // After a refusal it was somebody else who took them off.
             if outcomeUnknown { offerUndo(of: action, from: before) }
             return true
         }
+    }
+
+    private static func nothingSent(inDoubt: Bool) -> String {
+        inDoubt ? "Nothing was sent now. The first try may have gone through before this changed." : "Nothing was sent."
+    }
+
+    private func sayWhatChanged(for action: ConsoleAction) {
+        guard let facility, let index = failures.firstIndex(where: { $0.id == action.id }) else { return }
+        failures[index].change = action.change(on: facility, seen: failures[index].seen) ?? failures[index].change
+    }
+
+    /// What to tell the server was on screen. While the answer to this very request is missing,
+    /// exactly what it said then: that is how the server knows it again and never does it twice.
+    private func seen(by action: ConsoleAction, openedOn: Facility?, isRetry: Bool) -> Seen? {
+        let earlier = failure(for: action)
+        if let earlier, earlier.outcomeUnknown, earlier.action == action, advice(for: earlier) == .retry { return earlier.seen }
+        guard let facility else { return nil }
+        let seen = (isRetry ? earlier?.seen : nil) ?? action.seen(opened: openedOn ?? facility, now: facility)
+        return seen.map(ownChanges.applied)
     }
 
     /// An earlier try at this may have reached the server without the board showing it.
@@ -455,8 +504,8 @@ final class PagingViewModel: ObservableObject {
         UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning ? 30 : 5
     }
 
-    private func offerUndo(of action: ConsoleAction, from before: Facility?) {
-        let revs = revsOnceOff.removeValue(forKey: action.id)
+    /// `revs` is what the server said about them once they were off.
+    private func offerUndo(of action: ConsoleAction, from before: Facility?, revs: [String: String]? = nil) {
         guard let before, var off = offPosition(after: action, from: before, revs: revs) else { return }
         // They were off already, so it was somebody else, and perhaps from another position.
         if let revs, !off.was.members.allSatisfy({ revs[$0.initials] != nil }) { return }
@@ -496,10 +545,13 @@ final class PagingViewModel: ObservableObject {
 
     /// Fetch the board before repeating something whose outcome is in doubt, or before acting
     /// on an old board or from a form opened on one. Nil when it is still wanted and has not happened.
-    private func reasonNotToSend(_ action: ConsoleAction, deadline: Date?, isRetry: Bool) async -> Blocked? {
+    private func reasonNotToSend(
+        _ action: ConsoleAction, seen: Seen?, deadline: Date?, isRetry: Bool
+    ) async -> Blocked? {
         let earlier = failure(for: action)
         let inDoubt = mayHaveGoneThrough(action)
         let version = earlier?.onlyAtVersion ?? etag
+        let seenThen = earlier?.outcomeUnknown == true ? earlier?.seen : seen
         // Sending again after the banner said to check is a decision, not a repeat.
         let wasTold = earlier.map { advice(for: $0) != .retry } ?? false
         guard await refresh() else {
@@ -511,7 +563,8 @@ final class PagingViewModel: ObservableObject {
                 outcomeUnknown: inDoubt,
                 date: earlier?.date ?? now(),
                 deadline: deadline,
-                onlyAtVersion: inDoubt ? version : nil
+                onlyAtVersion: inDoubt ? version : nil,
+                seen: seenThen
             ))
             return .notSent
         }
@@ -525,19 +578,17 @@ final class PagingViewModel: ObservableObject {
             let inDoubt = earlier?.outcomeUnknown == true
             record(ActionFailure(
                 action: action,
-                reason: inDoubt
-                    ? "Nothing was sent now. The first try may have gone through before this changed."
-                    : "Nothing was sent.",
+                reason: Self.nothingSent(inDoubt: inDoubt),
                 outcomeUnknown: inDoubt,
-                date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true,
-                change: facility.flatMap { action.change(on: $0) }
+                date: now(), deadline: deadline, onlyAtVersion: version, seen: seenThen, boardFetchedSince: true,
+                change: facility.flatMap { action.change(on: $0, seen: seen) }
             ))
             return .notSent
         case .unchanged:
-            if earlier?.outcomeUnknown == true, !wasTold, version != etag {
+            if let earlier, earlier.outcomeUnknown, !wasTold, hasMovedOn(since: earlier) {
                 record(ActionFailure(
                     action: action, reason: "Nothing was sent now.", outcomeUnknown: true,
-                    date: now(), deadline: deadline, onlyAtVersion: version, boardFetchedSince: true
+                    date: now(), deadline: deadline, onlyAtVersion: version, seen: seenThen, boardFetchedSince: true
                 ))
                 return .notSent
             }
@@ -587,9 +638,11 @@ final class PagingViewModel: ObservableObject {
         for index in failures.indices { failures[index].boardFetchedSince = true }
 
         planPrompts.removeAll { prompt in
-            !facility.plannedPositions.contains(prompt.plan)
+            !prompt.plan.isSame(as: facility.current(prompt.plan))
                 || !prompt.target.members.allSatisfy { getController(withInitials: $0.initials)?.isPaged(prompt.page) == true }
         }
+        // Paged by now, which is what linking them to the plan starts from.
+        planPrompts = planPrompts.map { PlanPrompt(plan: $0.plan, target: facility.current($0.target) ?? $0.target, page: $0.page) }
         for action in confirmed {
             promptForPlan(after: action)
             noteRestartedTime(after: action)
@@ -602,97 +655,84 @@ final class PagingViewModel: ObservableObject {
         guard case .page(let target, let page) = action,
               let plan = matchingUnassignedPlan(forPosition: page.forPosition) else { return }
         planPrompts.removeAll { $0.id == plan.id }
-        planPrompts.append(PlanPrompt(plan: plan, target: target, page: page))
+        // Once the board shows the page, as it shows them.
+        let current = facility?.current(target).flatMap { now in now.members.allSatisfy { $0.isPaged(page) } ? now : nil }
+        planPrompts.append(PlanPrompt(plan: plan, target: current ?? target, page: page))
     }
 
-    private func send(_ action: ConsoleAction) async throws {
+    /// Returns the new marks from the answer.
+    private func send(_ action: ConsoleAction, seen: Seen?) async throws -> Seen? {
         switch action {
         case .page(.controller(let controller), let beBack):
-            try await api.submitBeBack(
-                initials: controller.initials, time: beBack.stringValue, forPosition: beBack.forPosition
+            return try await api.submitBeBack(
+                initials: controller.initials, time: beBack.stringValue, forPosition: beBack.forPosition, seen: seen
             )
         case .page(.team(let unit), let beBack):
-            try await api.pageTeam(id: unit.id, time: beBack.stringValue, forPosition: beBack.forPosition)
+            return try await api.pageTeam(id: unit.id, time: beBack.stringValue, forPosition: beBack.forPosition, seen: seen)
         case .cancelPage(.controller(let controller)):
-            try await api.removeBeBack(initials: controller.initials)
+            return try await api.removeBeBack(initials: controller.initials, seen: seen)
         case .cancelPage(.team(let unit)):
-            try await api.cancelTeamPage(id: unit.id)
+            return try await api.cancelTeamPage(id: unit.id, seen: seen)
         case .acknowledge(let controller):
             guard let shown = controller.beBack else {
                 throw APIError.notFound(message: "There was no page to acknowledge.")
             }
-            try await api.ackBeBack(
-                initials: controller.initials, time: shown.stringValue, forPosition: shown.forPosition
+            return try await api.ackBeBack(
+                initials: controller.initials, time: shown.stringValue, forPosition: shown.forPosition, seen: seen
             )
         case .moveOnPosition(.controller(let controller), let position):
-            try await api.moveOnPosition(initials: controller.initials, position: position)
+            return try await api.moveOnPosition(initials: controller.initials, position: position, seen: seen)
         case .moveOnPosition(.team(let unit), let position):
-            try await api.moveTeamOnPosition(id: unit.id, position: position)
+            return try await api.moveTeamOnPosition(id: unit.id, position: position, seen: seen)
         case .moveOffPosition(.controller(let controller)):
-            // The board can be a few seconds old: refused if they are somewhere else by now.
-            revsOnceOff[action.id] = try await api.moveOffPosition(
-                initials: controller.initials, seen: revs(of: [controller])
-            )
+            return try await api.moveOffPosition(initials: controller.initials, seen: seen)
         case .moveOffPosition(.team(let unit)):
-            revsOnceOff[action.id] = try await api.moveTeamOffPosition(
-                id: unit.id, seen: revs(of: [unit.ojti, unit.trainee])
-            )
+            return try await api.moveTeamOffPosition(id: unit.id, seen: seen)
         case .putBack(let off):
-            // The board was looked at a moment ago. `seen` lets the server refuse if one of
-            // them has changed even since then.
-            let seen = revs(of: off.was.members)
             // Their time on position goes on. An older server starts it again: `noteRestartedTime`.
             switch off.was {
             case .controller(let controller):
-                try await api.moveOnPosition(initials: controller.initials, position: off.position, seen: seen, since: controller.atTime)
+                return try await api.moveOnPosition(
+                    initials: controller.initials, position: off.position, seen: seen, since: controller.atTime
+                )
             case .team(let unit) where off.wasSplit:
                 // One write puts the trainee where the instructor is and makes them a team, so
                 // neither can come back without the other.
                 let team = try await api.createTeam(ojti: unit.ojti.initials, trainee: unit.trainee.initials, seen: seen)
+                guard let team, let since = unit.trainee.atTime else { return team?.seen }
                 // If only this fails they are back all the same, and `noteRestartedTime` says it.
-                if let team, let since = unit.trainee.atTime {
-                    try? await api.changeTeamSince(id: team.id, since: [unit.trainee.initials: since], seen: team.seen.people)
-                }
+                let after = try? await api.changeTeamSince(id: team.id, since: [unit.trainee.initials: since], seen: team.seen)
+                return after ?? team.seen
             case .team(let unit):
                 let since = [unit.ojti, unit.trainee].reduce(into: [:]) { $0[$1.initials] = $1.atTime }
-                try await api.moveTeamOnPosition(id: unit.id, position: off.position, seen: seen, since: since)
+                return try await api.moveTeamOnPosition(id: unit.id, position: off.position, seen: seen, since: since)
             }
         case .signIn(let controllers, _):
-            try await api.signIn(initials: controllers.map(\.initials))
+            return try await api.signIn(initials: controllers.map(\.initials), seen: seen)
         case .signOut(let controllers, _):
-            try await api.signOut(initials: controllers.map(\.initials))
+            return try await api.signOut(initials: controllers.map(\.initials), seen: seen)
         case .pairTeam(let ojti, let trainee):
-            try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials)
+            return try await api.createTeam(ojti: ojti.initials, trainee: trainee.initials, seen: seen)?.seen
         case .splitTeam(let unit):
-            // Moves the trainee too, so refused if either of them has changed by now.
-            revsOnceOff[action.id] = try await api.splitTeam(id: unit.id, seen: revs(of: [unit.ojti, unit.trainee]))
+            return try await api.splitTeam(id: unit.id, seen: seen)
         case .createPlan(let position, let time, _, _, let overwrite, _):
-            try await api.createPlanned(position: position, time: time, overwrite: overwrite)
+            return try await api.createPlanned(position: position, time: time, overwrite: overwrite, seen: seen)
         case .assignPlan(let plan, .controller(let controller)):
-            try await api.assignPlanned(id: plan.id, controllerInitials: controller.initials)
+            return try await api.assignPlanned(id: plan.id, controllerInitials: controller.initials, seen: seen)
         case .assignPlan(let plan, .team(let unit)):
-            try await api.assignPlanned(id: plan.id, teamId: unit.id)
+            return try await api.assignPlanned(id: plan.id, teamId: unit.id, seen: seen)
         case .adoptPlan(let plan, let controller, _):
-            try await api.assignPlanned(
-                id: plan.id, controllerInitials: controller.initials, adoptExistingBeBack: true
+            return try await api.assignPlanned(
+                id: plan.id, controllerInitials: controller.initials, adoptExistingBeBack: true, seen: seen
             )
         case .cancelPlan(let plan):
-            try await api.cancelPlanned(id: plan.id)
+            return try await api.cancelPlanned(id: plan.id, seen: seen)
         case .sendMessage(let message, let controllers, let attempt):
             messageResults[attempt] = try await api.sendMessage(
                 messageId: message.id, initials: controllers.map(\.initials)
             )
+            return nil
         }
-    }
-
-    /// Each one's `rev` on the board, by initials. Nil if an older server sends none.
-    private func revs(of people: [Controller]) -> [String: String]? {
-        var revs: [String: String] = [:]
-        for person in people {
-            guard let rev = getController(withInitials: person.initials)?.rev else { return nil }
-            revs[person.initials] = rev
-        }
-        return revs
     }
 
     // MARK: - Lookups

@@ -404,7 +404,7 @@ extension PagingView {
     /// Run a write and close the screen only if it went through.
     private func performThenClose(_ action: ConsoleAction) {
         Task {
-            if await pagingVM.perform(action) { dismiss() } else { openedOn = pagingVM.facility }
+            if await pagingVM.perform(action, openedOn: openedOn) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 }

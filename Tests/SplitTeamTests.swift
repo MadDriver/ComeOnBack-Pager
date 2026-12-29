@@ -104,7 +104,7 @@ final class SplitTeamTests: XCTestCase {
         let failure = try XCTUnwrap(viewModel.failures.first)
         XCTAssertEqual(failure.title, "Not done: split WM and HD")
         XCTAssertEqual(viewModel.advice(for: failure), .boardChanged)
-        XCTAssertTrue(try explanation().contains("Changed since your board was last updated: HD. Nothing was done."))
+        XCTAssertTrue(try explanation().contains("Nothing was sent. HD has since been paged for 10:20 GC1."))
     }
 
     /// Paged elsewhere, and this board hasn't heard of it: no question came up, so only the

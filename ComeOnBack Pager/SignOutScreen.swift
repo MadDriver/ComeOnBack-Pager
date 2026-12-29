@@ -152,7 +152,7 @@ struct SignOutScreen: View {
     
     func signOutControllers() {
         Task {
-            if await pagingVM.perform(signOutAction) { dismiss() } else { openedOn = pagingVM.facility }
+            if await pagingVM.perform(signOutAction, openedOn: openedOn) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 }

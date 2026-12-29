@@ -159,7 +159,7 @@ struct AssignPlanView: View {
 
     private func performThenClose(_ action: ConsoleAction) {
         Task {
-            if await pagingVM.perform(action) { dismiss() } else { openedOn = pagingVM.facility }
+            if await pagingVM.perform(action, openedOn: openedOn) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 }
