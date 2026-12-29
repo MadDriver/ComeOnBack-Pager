@@ -45,19 +45,15 @@ pick_simulator() {
   local model runtime
   read -r model runtime <<<"$(newest_ios18)"
   simulator=$(xcrun simctl create "check $$" "$model" "$runtime")
-  settings=${SIMULATOR_SETTINGS:-/private/var/tmp/com.apple.CoreSimulator.SimDevice}.$simulator
-  trap 'xcrun simctl delete "$simulator" || true; rm -rf "${settings:?}"' EXIT
+  trap 'xcrun simctl delete "$simulator" || true' EXIT
   trap 'exit 143' HUP INT TERM
-  silence || echo "check: could not switch off the simulator's phone service, so it holds the Mac's speakers." >&2
+  start_once || echo "check: could not start the simulator once, so its copies may hold the Mac's speakers." >&2
 }
 
-# From its first start a new simulator holds the Mac's sound output, because of its phone service.
-# Apple doesn't document this file; `simctl boot --disabledJob` doesn't help.
-silence() {
-  { [ -d "$settings" ] || mkdir -m 700 "$settings"; } && cat >"$settings/disabled.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>com.apple.telephonyutilities.callservicesd</key><true/></dict></plist>
-PLIST
+# The first start of a new simulator holds the Mac's sound output, because of its phone service. Copies
+# of one that was started before don't.
+start_once() {
+  xcrun simctl boot "$simulator" && xcrun simctl bootstatus "$simulator" >/dev/null && xcrun simctl shutdown "$simulator"
 }
 
 step() {
