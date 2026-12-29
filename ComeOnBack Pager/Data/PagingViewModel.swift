@@ -433,6 +433,14 @@ final class PagingViewModel: ObservableObject {
         }
         let version = etag, before = facility
         let wasInDoubt = failure(for: action)?.outcomeUnknown == true
+        if let change = teamsThatWouldEnd(with: action, since: openedOn) {
+            record(ActionFailure(
+                action: action, reason: Self.nothingSent(inDoubt: wasInDoubt), code: "changed", outcomeUnknown: wasInDoubt,
+                date: now(), deadline: deadline, onlyAtVersion: wasInDoubt ? version : nil, seen: seen,
+                boardFetchedSince: true, change: change
+            ))
+            return false
+        }
         do {
             let answer = try await send(action, seen: seen)
             if let seen, let answer { ownChanges.add(sent: seen, answer: answer) }
@@ -470,6 +478,18 @@ final class PagingViewModel: ObservableObject {
             if outcomeUnknown { offerUndo(of: action, from: before) }
             return true
         }
+    }
+
+    /// A sign-out also ends a team. One made while the form was open has not been decided about:
+    /// a server that compares `seen` notices, an older one doesn't.
+    private func teamsThatWouldEnd(with action: ConsoleAction, since opened: Facility?) -> String? {
+        guard case .signOut(let leaving, _) = action, let opened, let facility else { return nil }
+        let initials = Set(leaving.map(\.initials))
+        let made = facility.trainingTeams.filter { team in
+            initials.contains(team.ojti) != initials.contains(team.trainee)
+                && !opened.trainingTeams.contains { $0.id == team.id }
+        }
+        return made.isEmpty ? nil : made.map { "\($0.ojti) and \($0.trainee) are now a team" }.joined(separator: ", ")
     }
 
     private static func nothingSent(inDoubt: Bool) -> String {

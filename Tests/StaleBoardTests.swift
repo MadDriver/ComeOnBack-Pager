@@ -415,4 +415,38 @@ final class StaleBoardTests: XCTestCase {
         XCTAssertEqual(server.writes.map { $0.body["time"] as? String }, ["10:10", "10:20"])
         XCTAssertTrue(viewModel.failures.isEmpty)
     }
+
+    // MARK: - A team made while the sign-out form is open
+
+    func testSigningOutDoesNotEndATeamNobodyWasShown() async throws {
+        let server = StubServer()
+        let viewModel = PagingViewModel(api: server.makeClient())
+        let two = [BoardJSON.controller("AB", "AVAILABLE"), BoardJSON.controller("CD", "AVAILABLE")]
+        server.board = BoardJSON.board(controllers: two)
+        await viewModel.refresh()
+        let opened = viewModel.facility
+        let ab = try XCTUnwrap(viewModel.getController(withInitials: "AB"))
+        let cd = try XCTUnwrap(viewModel.getController(withInitials: "CD"))
+        server.board = BoardJSON.board(controllers: two, teams: [BoardJSON.team(3, "AB", "CD")])
+        await viewModel.refresh()
+
+        let action = ConsoleAction.signOut([ab], attempt: UUID())
+        let sent = await viewModel.perform(action, openedOn: opened)
+        XCTAssertFalse(sent)
+        XCTAssertEqual(server.writes, [])
+        let failure = try XCTUnwrap(viewModel.failures.first)
+        XCTAssertEqual(
+            failure.explanation(viewModel.advice(for: failure)),
+            "Nothing was sent. AB and CD are now a team. Check before doing anything more."
+        )
+
+        // The form shows the team by now, so the next tap is a decision.
+        let again = await viewModel.perform(action, openedOn: viewModel.facility)
+        XCTAssertTrue(again)
+        XCTAssertTrue(viewModel.failures.isEmpty)
+
+        // Both leave: nobody is left without their partner.
+        let both = await viewModel.perform(.signOut([ab, cd], attempt: UUID()), openedOn: opened)
+        XCTAssertTrue(both)
+    }
 }
