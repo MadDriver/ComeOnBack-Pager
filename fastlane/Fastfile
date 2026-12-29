@@ -23,12 +23,12 @@ def marketing_version
     UI.user_error!("Couldn't read MARKETING_VERSION from project.yml")
 end
 
-# For the lanes that send Apple something. appstore.yml calls them only after its gate.
+# For the lanes that send Apple something. appstore-submit.yml calls them only after its gate.
 def warn_bypass
   return if ENV["GITHUB_ACTIONS"] == "true"
   UI.important("THIS BYPASSES THE RELEASE CHECK. Nothing here asks whether this code or build passed " \
                "its tests. The checked way: push the tag v<version> for TestFlight (release.yml), " \
-               "then run appstore.yml on GitHub.")
+               "then run appstore-submit.yml on GitHub.")
 end
 
 platform :ios do
@@ -185,7 +185,7 @@ platform :ios do
   # ---------------------------------------------------------------------------
   # CI. GitHub Actions on macos-15 (see .github/workflows/):
   #   release.yml — v<version> tag → beta_ci → TestFlight
-  #   appstore.yml — manual gated prepare/submit
+  #   appstore-submit.yml — manual gated prepare/submit
   # ---------------------------------------------------------------------------
 
   desc "Build a match-signed App Store .ipa and upload to TestFlight. upload:false = dry run."

@@ -7,7 +7,11 @@ name: App Store submit
 #   step=prepare  → push metadata + attach the build + precheck, then STOP
 #   step=submit   → fire App Store Review (requires confirm=SUBMIT)
 # Rollout stays manual: after Apple approves you click Release in ASC
-# (automatic_release:false). Mirrors the ios repo's appstore.yml.
+# (automatic_release:false). Mirrors the ios repo's appstore-submit.yml.
+#
+# Its name is new on purpose: GitHub starts a workflow by hand from any branch or tag, and older ones
+# have appstore.yml under this content without the gate. appstore.yml is therefore switched off on GitHub, for every
+# branch and tag. Start this one from the tag of the version.
 
 on:
   workflow_dispatch:
