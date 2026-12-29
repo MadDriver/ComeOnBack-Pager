@@ -119,7 +119,8 @@ final class StubServer: @unchecked Sendable {
     func makeClient(
         auth: AccessTokenProviding = StubTokens(),
         onForceLogout: @escaping @Sendable () -> Void = {},
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        renewalLimit: TimeInterval = 10
     ) -> APIClient {
         let host = UUID().uuidString.lowercased() + ".test"
         return APIClient(
@@ -127,7 +128,8 @@ final class StubServer: @unchecked Sendable {
             session: makeSession(host: host),
             auth: auth,
             onForceLogout: { _ in onForceLogout() },
-            now: now
+            now: now,
+            renewalLimit: renewalLimit
         )
     }
 
