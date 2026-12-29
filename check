@@ -66,6 +66,7 @@ step() {
       xcrun xcresulttool get test-results summary --path DerivedData/Tests.xcresult --compact | jq -er '
         if .totalTestCount > 0
         then "\(.totalTestCount) unit tests: \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped"
+          + if (.expectedFailures // 0) > 0 then ", \(.expectedFailures) failed as expected" else "" end
         else empty end' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
       ;;
     release-build)
