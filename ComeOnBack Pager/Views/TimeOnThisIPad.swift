@@ -28,6 +28,8 @@ struct RecallTimeLabel: View {
     let at: Date?
     /// The time is acknowledged while the position is not, so the row as a whole still waits.
     var acknowledgedAlone = false
+    /// A team in which only one has acknowledged the time.
+    var team: TeamUnit?
 
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -43,6 +45,7 @@ struct RecallTimeLabel: View {
                     check
                 }
             }
+            if let team { TeamHalfMarks(unit: team, half: .time) }
             TimeOnThisIPad(at: at)
                 // Wider than the column, or it would shrink: the gaps beside it are free.
                 .frame(width: BoardColumns.time * scale + BoardColumns.spacing * 2)

@@ -26,17 +26,26 @@ struct TeamCellView: View {
                 .controllerColumn()
 
             if let beBack = unit.beBack {
-                RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack),
-                                acknowledgedAlone: unit.acknowledgement == .timeOnly)
-                    .frame(width: BoardColumns.time * scale)
+                VStack(spacing: 0) {
+                    HStack(spacing: BoardColumns.spacing) {
+                        RecallTimeLabel(time: displayTime(beBack.stringValue), at: pagingVM.moment(of: beBack),
+                                        acknowledgedAlone: unit.acknowledgement == .timeOnly,
+                                        team: TeamHalfMarks.areNeeded(for: unit, .time) ? unit : nil)
+                            .frame(width: BoardColumns.time * scale)
 
-                PagePositionLabel(position: beBack.forPosition, isNew: unit.acknowledgement == .timeOnly)
-                    .frame(width: BoardColumns.position * scale)
+                        PagePositionLabel(
+                            position: beBack.forPosition, isNew: unit.acknowledgement == .timeOnly,
+                            team: TeamHalfMarks.areNeeded(for: unit, .position) ? unit : nil
+                        )
+                            .frame(width: BoardColumns.position * scale)
 
-                ZStack {
-                    if let plan { PlanBadge(position: plan.position) }
+                        ZStack {
+                            if let plan { PlanBadge(position: plan.position) }
+                        }
+                        .frame(width: BoardColumns.plan * scale, alignment: .leading)
+                    }
+                    PageNoticeLines(people: [unit.ojti, unit.trainee])
                 }
-                .frame(width: BoardColumns.plan * scale, alignment: .leading)
             } else {
                 TimeOnBreak(controller: unit.ojti)
             }
@@ -49,17 +58,11 @@ struct TeamCellView: View {
                             controller: toCall, names: true, other: toCall.initials == unit.ojti.initials ? unit.trainee : unit.ojti
                         )
                     } else {
-                        VStack(spacing: 0) {
-                            AckMark(acknowledgement: unit.acknowledgement)
-                            // One of the two has acknowledged: the team still waits for the other.
-                            if unit.onlyAcknowledgedBy != nil {
-                                Text("1 of 2").font(.caption2.weight(.semibold)).foregroundColor(.quiet)
-                            }
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(
-                            unit.onlyAcknowledgedBy.map { "Acknowledged by \($0) only" } ?? unit.acknowledgement.spoken
-                        )
+                        // While only one has acknowledged, the time and the position say who.
+                        AckMark(acknowledgement: unit.acknowledgement)
+                            .accessibilityLabel(
+                                unit.onlyAcknowledgedBy.map { "Acknowledged by \($0) only" } ?? unit.acknowledgement.spoken
+                            )
                     }
                 }
             }

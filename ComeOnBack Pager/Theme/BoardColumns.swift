@@ -21,6 +21,8 @@ enum BoardColumns {
     static let position: CGFloat = 64    // for-position
     static let plan: CGFloat = 110       // "plan: XX" badge
     static let status: CGFloat = 44      // ack / phone
+    /// The three columns that a page fills.
+    static let page = time + position + plan + spacing * 2
     static let rowHeight = BoardFit.rowHeight // minimum; rows grow with the text size
     static let spacing = Spacing.md
     /// Vertical gap between row cards.
@@ -262,6 +264,81 @@ struct TimeOnBreak: View {
     }
 }
 
+/// Which of a team's two has acknowledged one half of the page, the time or the position:
+/// "WM", a check, "HD", an empty box. Only while they differ.
+struct TeamHalfMarks: View {
+    @Environment(\.boardScale) private var scale
+    @Environment(\.dynamicTypeSize) private var textSize
+    let unit: TeamUnit
+    let half: Half
+    /// In the filled box of a new position, in its colour.
+    var inBox = false
+
+    enum Half: String { case time, position }
+
+    static func areNeeded(for unit: TeamUnit, _ half: Half) -> Bool {
+        unit.hasAcknowledged(unit.ojti, half) != unit.hasAcknowledged(unit.trainee, half)
+    }
+
+    var body: some View {
+        // The picture in a text does not shrink with it, so the size ends where both fit.
+        Group {
+            if textSize.isAccessibilitySize {
+                VStack(spacing: 0) { marks }.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            } else {
+                HStack(spacing: 3) { marks }.dynamicTypeSize(...(scale > 1 ? DynamicTypeSize.xLarge : .large))
+            }
+        }
+        .font(.caption2.weight(.bold))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    var spoken: String {
+        let one = unit.hasAcknowledged(unit.ojti, half) ? unit.ojti : unit.trainee
+        return "\(half.rawValue.capitalized) acknowledged by \(one.initials) only"
+    }
+
+    @ViewBuilder
+    private var marks: some View {
+        mark(unit.ojti)
+        mark(unit.trainee)
+    }
+
+    private func mark(_ member: Controller) -> Text {
+        let done = unit.hasAcknowledged(member, half)
+        return (Text(member.initials) + Text(Image(systemName: done ? "checkmark" : "square")))
+            .foregroundColor(inBox ? .onPending : done ? .ackGreen : .pendingOrange)
+    }
+}
+
+extension TeamUnit {
+    fileprivate func hasAcknowledged(_ member: Controller, _ half: TeamHalfMarks.Half) -> Bool {
+        let acknowledged = member.beBack?.acknowledgement ?? .nothing
+        return half == .time ? acknowledged != .nothing : acknowledged == .all
+    }
+}
+
+/// Under a page that wasn't sent, or may not have been: whom to call.
+struct PageNoticeLines: View {
+    @Environment(\.boardScale) private var scale
+    @EnvironmentObject var pagingVM: PagingViewModel
+    let people: [Controller]
+
+    var body: some View {
+        ForEach(PageNotice.all(for: people, serverTime: pagingVM.serverTime), id: \.self) { notice in
+            (Text(Image(systemName: notice.sign.icon)) + Text(" \(notice.text)"))
+                .font(.caption.weight(.semibold))
+                .shrinksToFit()
+                // The largest at which every line fits the columns above it.
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .frame(width: BoardColumns.page * scale)
+                .accessibilityLabel(notice.text)
+        }
+    }
+}
+
 /// Whether a page is acknowledged, by shape as well as colour: an empty box while it waits,
 /// a check once all of it is acknowledged. A page whose time is acknowledged but whose
 /// position is new still waits; `PagePositionLabel` and the time say which half.
@@ -280,24 +357,39 @@ struct AckMark: View {
 /// The position a page is for. One that replaced a position the person had already
 /// acknowledged is marked "New", in a filled box.
 struct PagePositionLabel: View {
+    @Environment(\.boardScale) private var scale
     let position: String?
     let isNew: Bool
+    /// A team in which only one has acknowledged the position.
+    var team: TeamUnit?
 
     var body: some View {
         if isNew {
             VStack(spacing: 0) {
                 Text(position ?? "No position").font(.title3.weight(.semibold))
-                Text("New").font(.caption.weight(.bold))
+                if let team {
+                    TeamHalfMarks(unit: team, half: .position, inBox: true)
+                } else {
+                    Text("New").font(.caption.weight(.bold))
+                }
             }
             .shrinksToFit()
-            .padding(.horizontal, Spacing.xs)
+            .padding(.horizontal, team == nil ? Spacing.xs : 0)
             .padding(.vertical, 2)
+            .frame(width: team == nil ? nil : BoardColumns.position * scale + Spacing.sm)
             .foregroundColor(.onPending)
             .background(Color.pendingOrange, in: RoundedRectangle(cornerRadius: Radius.chip))
+            // Two marks need a little of the gaps beside the column.
+            .padding(.horizontal, team == nil ? 0 : -Spacing.xs)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(position ?? "No position"), new")
+            .accessibilityLabel(
+                "\(position ?? "No position"), new" + (team.map { ". \(TeamHalfMarks(unit: $0, half: .position).spoken)" } ?? "")
+            )
         } else if let position {
-            Text(position).font(.title3.weight(.semibold))
+            VStack(spacing: 0) {
+                Text(position).font(.title3.weight(.semibold))
+                if let team { TeamHalfMarks(unit: team, half: .position) }
+            }
         } else {
             Text("No position")
                 .font(.caption)

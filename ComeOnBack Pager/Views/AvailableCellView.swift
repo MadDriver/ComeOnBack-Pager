@@ -19,17 +19,22 @@ struct AvailableCellView: View {
                 .controllerColumn()
 
             if let beBack = controller.beBack {
-                RecallTimeLabel(time: beBack.stringValue, at: pagingVM.moment(of: beBack),
-                                acknowledgedAlone: beBack.acknowledgement == .timeOnly)
-                    .frame(width: BoardColumns.time * scale)
+                VStack(spacing: 0) {
+                    HStack(spacing: BoardColumns.spacing) {
+                        RecallTimeLabel(time: beBack.stringValue, at: pagingVM.moment(of: beBack),
+                                        acknowledgedAlone: beBack.acknowledgement == .timeOnly)
+                            .frame(width: BoardColumns.time * scale)
 
-                PagePositionLabel(position: beBack.forPosition, isNew: beBack.acknowledgement == .timeOnly)
-                    .frame(width: BoardColumns.position * scale)
+                        PagePositionLabel(position: beBack.forPosition, isNew: beBack.acknowledgement == .timeOnly)
+                            .frame(width: BoardColumns.position * scale)
 
-                ZStack {
-                    if let plan { PlanBadge(position: plan.position) }
+                        ZStack {
+                            if let plan { PlanBadge(position: plan.position) }
+                        }
+                        .frame(width: BoardColumns.plan * scale, alignment: .leading)
+                    }
+                    PageNoticeLines(people: [controller])
                 }
-                .frame(width: BoardColumns.plan * scale, alignment: .leading)
             } else {
                 TimeOnBreak(controller: controller)
             }
