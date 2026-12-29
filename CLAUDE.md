@@ -39,22 +39,18 @@ here.
 ```bash
 xcodegen generate
 
-# Unsigned simulator build (the fast loop; matches CI)
+# Unsigned simulator build (the fast loop)
 xcodebuild -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
   -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
-`./check` runs both CI jobs on this Mac, step by step with times (`./check test` leaves out the
-release build). It needs an iOS 18 simulator runtime, makes its own iPad and deletes it, and says what
-is missing. CI calls the same steps, so change a build flag there, not in `ci.yml`.
+GitHub runs no tests. Before a merge: `./check fast`. Complete: `./check`, on a pushed commit without
+uncommitted changes. It records the result on the commit, and a release is refused without a pass.
 
 Unit tests live in `Tests/` (target `ComeOnBackPagerTests`, hosted in the app, no real
-network). CI (`.github/workflows/ci.yml`) runs them on an iPad simulator with Xcode 16 and
-separately compiles Release for the device SDK with Xcode 26, as `release.yml` does. Both
-are unsigned. `main` skips a job if the merged pull request passed it on identical code. A run
-started by hand (`gh workflow run ci.yml --ref <branch>`) does everything. Previews that use
-Debug-only helpers must sit inside `#if DEBUG`.
+network). After them, `./check --step screens` puts the drawn screens into `build/screens`.
+Previews that use Debug-only helpers must sit inside `#if DEBUG`.
 
 ## Deploy
 
@@ -91,10 +87,10 @@ scripts/pager-release.sh submit       # fire App Store Review (the single irreve
 scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read-write)
 ```
 
-- **Normal flow is CI**: once `ci.yml` is green on the commit, push tag `v<MARKETING_VERSION>`
+- **Normal flow is CI**: once `./check` has passed on the commit, push tag `v<MARKETING_VERSION>`
   → `release.yml` → match-signed build → TestFlight (runner Xcode is release-grade; local beta-Xcode binaries are
-  store-ineligible). Promote via `appstore.yml` (`step=prepare`, then `step=submit`
-  with `confirm=SUBMIT`) or the local lanes above.
+  store-ineligible). Promote via `appstore-submit.yml` (`step=prepare`, then `step=submit`
+  with `confirm=SUBMIT`; start it only from the version's own tag) or the local lanes above.
 - Version bumps: `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` in `project.yml`; the
   release tag must match MARKETING_VERSION (guard in release.yml).
 - Metadata lives in `fastlane/metadata/**`; review notes need a fresh demo enrollment
@@ -109,7 +105,11 @@ scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read
   returns true. A new screen that writes needs `.actionBanners(ownActions:onConfirmed:)`.
 - A form for a page, move, plan or sign-out sends the people as they were when it opened (`openedOn`),
   so `perform` notices what another console changed meanwhile.
-- The API has no duplicate check. A new `ConsoleAction` case must say in
+- Every write says what was on screen (`Seen.swift`): the `rev` of everybody and every plan it touches.
+  The server answers 409 `changed` if one is different by now. After a lost answer, send the same
+  request with the same `seen`: a newer one could page twice. A server without `rev` gets no `seen`
+  and has no duplicate check.
+- A new `ConsoleAction` case must say in
   `ActionStanding.swift` when the board shows it as done and when resending is still safe.
 - A move off position offers Undo for a few seconds (`undoOffers`, `UndoNotices`). It is a write
   like the others (`.putBack`), and always looks at the board first. It sends the time they went on
