@@ -44,6 +44,8 @@ struct OwnChanges {
     private var people: [String: [String: String]] = [:]
     private var plans: [Int: [String: String]] = [:]
     private var plansRevs: [String: String] = [:]
+    /// The plans cancelled here. The board on screen may still have them.
+    var cancelled: Set<Int> = []
 
     mutating func add(sent: Seen, answer: Seen) {
         for (who, old) in sent.people { people[who, default: [:]][old] = answer.people[who].flatMap { $0 == old ? nil : $0 } }
@@ -165,6 +167,12 @@ extension OffPosition {
 }
 
 extension Facility {
+    func without(plans gone: Set<Int>) -> Facility {
+        var board = self
+        board.plannedPositions.removeAll { gone.contains($0.id) }
+        return board
+    }
+
     func plans(filledBy people: [Controller]) -> [PlannedPosition] {
         let initials = Set(people.map(\.initials))
         let teams = Set(trainingTeams.filter { initials.contains($0.ojti) || initials.contains($0.trainee) }.map(\.id))

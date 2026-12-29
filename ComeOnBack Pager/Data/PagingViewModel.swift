@@ -57,9 +57,13 @@ final class PagingViewModel: ObservableObject {
     private var fetchCount = 0
     private var newestShownFetch = 0
     private var oldestUsableFetch = 1
+    /// Goes up with every answer that the board on screen has taken in. Unchanged since a
+    /// request was sent: its answer can't be older than what is shown.
+    private var boardUpdates = 0
 
     /// Last strong validator; sent as `If-None-Match` so an unchanged tick is a cheap 304.
-    /// The server moves it with every accepted write.
+    /// The server moves it with every accepted write. Nil once the board on screen is not the
+    /// one that it stands for.
     private var etag: String? = nil
     /// The server's clock at the latest fetch. Nil if it didn't say.
     @Published private(set) var serverTime: Date? = nil
@@ -100,10 +104,12 @@ final class PagingViewModel: ObservableObject {
     func refresh() async -> Bool {
         fetchCount += 1
         let fetch = fetchCount
-        let started = now()
+        let started = now(), version = etag, updates = boardUpdates
         do {
-            let result = try await api.getStatus(etag: etag)
+            let result = try await api.getStatus(etag: version)
             guard fetch >= oldestUsableFetch else { return newestShownFetch > fetch }
+            // One asked for earlier has been shown meanwhile, and may have been answered later.
+            if boardUpdates != updates, isOlder(result, askedWith: version) { return true }
             switch result {
             case .modified(let facility, let newEtag, let serverTime):
                 self.facility = facility
@@ -112,6 +118,7 @@ final class PagingViewModel: ObservableObject {
             case .notModified(let serverTime):
                 self.serverTime = serverTime
             }
+            boardUpdates += 1
             boardDate = started
             newestShownFetch = fetch
             oldestUsableFetch = fetch + 1
@@ -127,6 +134,16 @@ final class PagingViewModel: ObservableObject {
             notYetOnBoard = awaitingBoard
             logger.error("status poll failed: \(error)")
             return false
+        }
+    }
+
+    private func isOlder(_ result: StatusResult, askedWith version: String?) -> Bool {
+        switch result {
+        case .modified(_, _, let time):
+            guard let time, let serverTime else { return false }
+            return time < serverTime
+        case .notModified:
+            return version != etag // it is about the board from before
         }
     }
 
@@ -389,9 +406,10 @@ final class PagingViewModel: ObservableObject {
     /// Whether the board has changed in a way that may hide what became of it. With `seen` only
     /// those it is about count: every write to one of them shows in their marks.
     private func hasMovedOn(since failure: ActionFailure) -> Bool {
-        guard let version = failure.onlyAtVersion else { return false }
-        guard let seen = failure.seen, let facility else { return version != etag }
-        return !facility.isStill(seen)
+        if let seen = failure.seen, let facility {
+            return (failure.outcomeUnknown || failure.onlyAtVersion != nil) && !facility.isStill(seen)
+        }
+        return failure.onlyAtVersion.map { $0 != etag } ?? false
     }
 
     func failure(for action: ConsoleAction) -> ActionFailure? {
@@ -431,11 +449,12 @@ final class PagingViewModel: ObservableObject {
         if checkingBoardFirst, let blocked = await reasonNotToSend(action, seen: seen, deadline: deadline, isRetry: isRetry) {
             return blocked == .alreadyDone
         }
-        let version = etag, before = facility
+        let version = etag, before = facility, updates = boardUpdates
         let wasInDoubt = failure(for: action)?.outcomeUnknown == true
         do {
             let answer = try await send(action, seen: seen)
             if let seen, let answer { ownChanges.add(sent: seen, answer: answer) }
+            if case .cancelPlan(let plan) = action { ownChanges.cancelled.insert(plan.id) }
             boardIsBehind()
             wasAccepted(action)
             offerUndo(of: action, from: before, revs: answer?.people)
@@ -446,7 +465,12 @@ final class PagingViewModel: ObservableObject {
             let apiError = error as? APIError
             let isRefused = apiError?.code == "changed"
             let outcomeUnknown = apiError?.outcomeUnknown ?? true
-            if let seen, let current = apiError?.current { facility = facility?.updated(with: current, about: seen) }
+            // A board shown since this was sent may be newer than the refusal.
+            if let seen, let current = apiError?.current, boardUpdates == updates {
+                facility = facility?.updated(with: current, about: seen)
+                etag = nil
+                boardUpdates += 1
+            }
             record(ActionFailure(
                 action: action,
                 reason: isRefused ? Self.nothingSent(inDoubt: wasInDoubt) : apiError?.userMessage ?? "Something went wrong.",
@@ -487,7 +511,8 @@ final class PagingViewModel: ObservableObject {
         let earlier = failure(for: action)
         if let earlier, earlier.outcomeUnknown, earlier.action == action, advice(for: earlier) == .retry { return earlier.seen }
         guard let facility else { return nil }
-        let seen = (isRetry ? earlier?.seen : nil) ?? action.seen(opened: openedOn ?? facility, now: facility)
+        let opened = (openedOn ?? facility).without(plans: ownChanges.cancelled)
+        let seen = (isRetry ? earlier?.seen : nil) ?? action.seen(opened: opened, now: facility)
         return seen.map(ownChanges.applied)
     }
 
@@ -545,13 +570,13 @@ final class PagingViewModel: ObservableObject {
 
     /// Fetch the board before repeating something whose outcome is in doubt, or before acting
     /// on an old board or from a form opened on one. Nil when it is still wanted and has not happened.
+    /// `seen` is this action's own: after a lost answer somebody else may have been picked.
     private func reasonNotToSend(
         _ action: ConsoleAction, seen: Seen?, deadline: Date?, isRetry: Bool
     ) async -> Blocked? {
         let earlier = failure(for: action)
         let inDoubt = mayHaveGoneThrough(action)
         let version = earlier?.onlyAtVersion ?? etag
-        let seenThen = earlier?.outcomeUnknown == true ? earlier?.seen : seen
         // Sending again after the banner said to check is a decision, not a repeat.
         let wasTold = earlier.map { advice(for: $0) != .retry } ?? false
         guard await refresh() else {
@@ -564,7 +589,7 @@ final class PagingViewModel: ObservableObject {
                 date: earlier?.date ?? now(),
                 deadline: deadline,
                 onlyAtVersion: inDoubt ? version : nil,
-                seen: seenThen
+                seen: seen
             ))
             return .notSent
         }
@@ -580,7 +605,7 @@ final class PagingViewModel: ObservableObject {
                 action: action,
                 reason: Self.nothingSent(inDoubt: inDoubt),
                 outcomeUnknown: inDoubt,
-                date: now(), deadline: deadline, onlyAtVersion: version, seen: seenThen, boardFetchedSince: true,
+                date: now(), deadline: deadline, onlyAtVersion: version, seen: seen, boardFetchedSince: true,
                 change: facility.flatMap { action.change(on: $0, seen: seen) }
             ))
             return .notSent
@@ -588,7 +613,7 @@ final class PagingViewModel: ObservableObject {
             if let earlier, earlier.outcomeUnknown, !wasTold, hasMovedOn(since: earlier) {
                 record(ActionFailure(
                     action: action, reason: "Nothing was sent now.", outcomeUnknown: true,
-                    date: now(), deadline: deadline, onlyAtVersion: version, seen: seenThen, boardFetchedSince: true
+                    date: now(), deadline: deadline, onlyAtVersion: version, seen: seen, boardFetchedSince: true
                 ))
                 return .notSent
             }
