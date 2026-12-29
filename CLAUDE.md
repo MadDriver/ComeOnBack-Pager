@@ -109,10 +109,7 @@ scripts/pager-release.sh certs        # one-time/rotation: match bootstrap (read
   returns true. A new screen that writes needs `.actionBanners(ownActions:onConfirmed:)`.
 - A form for a page, move, plan or sign-out sends the people as they were when it opened (`openedOn`),
   so `perform` notices what another console changed meanwhile.
-- Every write says what was on screen (`Seen.swift`): the `rev` of everybody and every plan it touches.
-  The server refuses it with 409 `changed` if one is different by now. After a lost answer send the
-  same `seen` again, never a newer one: only that keeps a retry from paging twice. A server that sends
-  no `rev` gets no `seen` and has no duplicate check, so the board decides there. A new `ConsoleAction` case must say in
+- The API has no duplicate check. A new `ConsoleAction` case must say in
   `ActionStanding.swift` when the board shows it as done and when resending is still safe.
 - A move off position offers Undo for a few seconds (`undoOffers`, `UndoNotices`). It is a write
   like the others (`.putBack`), and always looks at the board first. It sends the time they went on
