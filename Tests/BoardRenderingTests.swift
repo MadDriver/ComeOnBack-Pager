@@ -311,8 +311,7 @@ final class BoardRenderingTests: XCTestCase {
                         buttons.frame(where: { $0.contains(words) }).map { (words, $0) }
                     }, uniquingKeysWith: { first, _ in first }
                 )
-                // At half the width the largest text does not leave room for a team's words.
-                if who == "team", how != "half-width-largest-text" { XCTAssertEqual(others.count, 3, "\(name): \(buttons.text)") }
+                if who == "team" { XCTAssertEqual(others.count, 3, "\(name): \(buttons.text)") }
                 for (words, other) in others {
                     let gap = max(
                         other.minX - cancel.maxX, cancel.minX - other.maxX, other.minY - cancel.maxY, cancel.minY - other.maxY

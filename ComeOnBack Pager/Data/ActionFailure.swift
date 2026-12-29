@@ -26,6 +26,8 @@ struct ActionFailure: Identifiable, Equatable {
     var onlyAtVersion: String? = nil
     /// What it said was on screen. While an answer is missing, trying again has to say the same.
     var seen: Seen? = nil
+    /// The teams on the board that its form opened on: trying again must not end another one.
+    var teamsShown: [TrainingTeam]? = nil
     /// The board has been fetched since the attempt, so what it shows counts as evidence.
     var boardFetchedSince = false
     /// Why it was held back, when that can be put in words.

@@ -41,6 +41,11 @@ struct HoleCellView: View {
         }
         .shrinksToFit()
         .frame(minHeight: BoardColumns.rowHeight * scale)
+        .spokenAsOne([
+            "Plan \(plan.position) for \(displayTime(plan.time))",
+            pagingVM.moment(of: plan).flatMap(pagingVM.clock.timeOnThisIPad).map { "\($0.stringValue) on this iPad" },
+            "nobody assigned",
+        ])
     }
 }
 

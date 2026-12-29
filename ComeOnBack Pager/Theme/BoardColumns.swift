@@ -137,8 +137,46 @@ struct BoardColumnHeader: View {
         // The largest size at which every title fits its column: past it each would shrink by
         // itself, and no two would look alike.
         .dynamicTypeSize(...(scale > 1 ? DynamicTypeSize.xxLarge : .xLarge))
+        .accessibilityHidden(true) // every row says what its columns are
         // The rows' own inset, see `boardRowCard`.
         .padding(.horizontal, Spacing.md)
+    }
+}
+
+/// What VoiceOver says for a row: all of it at once, in words, because the columns' titles are
+/// read somewhere else. The row's own buttons are its actions.
+enum RowSpeech {
+    /// "paged for 10:20 LC2, Plan LC2"
+    static func page(_ beBack: BeBack, onThisIPad: BasicTime?, plan: PlannedPosition?) -> [String] {
+        [
+            "paged for \(displayTime(beBack.stringValue))" + (beBack.forPosition.map { " \($0)" } ?? ", no position"),
+            onThisIPad.map { "\($0.stringValue) on this iPad" },
+            plan.map { "Plan \($0.position)" },
+        ].compactMap { $0 }
+    }
+
+    /// Who of a team has acknowledged which half, or what both have.
+    static func acknowledged(by unit: TeamUnit) -> [String] {
+        let halves = [TeamHalfMarks.Half.time, .position].filter { TeamHalfMarks.areNeeded(for: unit, $0) }
+        guard !halves.isEmpty else { return [unit.acknowledgement.spoken] }
+        return halves.map { TeamHalfMarks(unit: unit, half: $0).spoken }
+    }
+}
+
+extension View {
+    func spokenAsOne(_ parts: [String?]) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+
+    /// Only while there is somebody to call. `accessibilityActions` adds none inside a link.
+    @ViewBuilder
+    func reachedByPhoneAction(_ toCall: Controller?, acknowledge: @escaping (Controller) -> Void) -> some View {
+        if let toCall {
+            accessibilityAction(named: "Acknowledge for \(toCall.initials), reached by phone") { acknowledge(toCall) }
+        } else {
+            self
+        }
     }
 }
 
@@ -199,9 +237,9 @@ struct TeamLabel: View {
         .accessibilityLabel(spoken)
     }
 
-    private var spoken: String {
-        func name(_ member: Controller) -> String { member.initials + (member.registered ? "" : ", no app,") }
-        return "\(name(unit.ojti)) instructs \(name(unit.trainee))"
+    var spoken: String {
+        "\(unit.ojti.initials)\(unit.ojti.registered ? "" : ", no app,") instructs \(unit.trainee.initials)"
+            + (unit.trainee.registered ? "" : ", no app")
     }
 
     // One Text, so it shrinks as a whole instead of squeezing one of its parts.

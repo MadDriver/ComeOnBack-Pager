@@ -109,7 +109,13 @@ struct PagingView: View {
             if lead.status == .ON_POSITION {
                 teamOnPositionView
             } else {
-                pagingBody
+                GeometryReader { geometry in
+                    pagingBody
+                        // In half the width a team's buttons and dial need the room that larger
+                        // text would take: they were cut off, and the dial's numbers overlapped.
+                        .dynamicTypeSize(...(isTeam && geometry.size.width < 700 ? DynamicTypeSize.xxLarge : .accessibility5))
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                }
             }
         }
         .frame(maxHeight: .infinity)

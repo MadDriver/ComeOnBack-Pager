@@ -298,6 +298,69 @@ final class RefusedLoginTests: XCTestCase {
         }
     }
 
+    /// The connection hangs. The page isn't sent, and the renewal still ends well, once.
+    func testALongRenewalIsNotWaitedForButFinishes() async throws {
+        signIn.takes = 1
+        let client = server.makeClient(
+            auth: AuthManager(oauth: signIn, store: store), onForceLogout: { [signedOut] in signedOut!.add() }, renewalLimit: 0.2
+        )
+        viewModel = PagingViewModel(api: client)
+        await viewModel.refresh()
+        server.refusals = [old: unknown]
+        let started = Date()
+
+        let sent = await pageCD()
+
+        XCTAssertFalse(sent)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.9)
+        XCTAssertEqual(viewModel.failures.map(\.outcomeUnknown), [false])
+        XCTAssertEqual(viewModel.failures.map(\.reason), ["No answer from the server, so nothing was sent."])
+        XCTAssertEqual(try store.load()?.accessToken, old)
+
+        while try store.load()?.accessToken == old, Date().timeIntervalSince(started) < 5 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let sentNow = await pageCD()
+        XCTAssertTrue(sentNow)
+        XCTAssertEqual(server.writes.map(\.token), [old, new])
+        XCTAssertEqual(signIn.used, ["R1"])
+        XCTAssertEqual(signedOut.count, 0)
+    }
+
+    /// Renewed ahead of time, so the old token still works while that hangs.
+    func testAPageGoesOutWhileALoginIsRenewedAheadOfTime() async throws {
+        signIn.takes = 1
+        let soon = StubTokens.make("soon", expiresIn: 20)
+        try store.save(StoredTokens(accessToken: soon, refreshToken: "R1"))
+        let client = server.makeClient(auth: AuthManager(oauth: signIn, store: store), renewalLimit: 0.2)
+        viewModel = PagingViewModel(api: client)
+        await viewModel.refresh()
+        let sent = await pageCD()
+        XCTAssertTrue(sent)
+        XCTAssertEqual(server.writes.map(\.token), [soon])
+    }
+
+    /// The sign-in is renewed ahead of time, so the old token would still be accepted.
+    func testNothingGoesOutOnceSignedOutDuringTheWait() async throws {
+        let soon = StubTokens.make("soon", expiresIn: 20)
+        for enrollsAgain in [false, true] {
+            signIn.takes = 1
+            signIn.enrollment = RawTokens(accessToken: next.accessToken, refreshToken: next.refreshToken, expiresIn: 3600)
+            try store.save(StoredTokens(accessToken: soon, refreshToken: "R1"))
+            let auth = AuthManager(oauth: signIn, store: store)
+            viewModel = PagingViewModel(api: server.makeClient(auth: auth, renewalLimit: 0.6))
+            await viewModel.refresh()
+            // The renewal that the board asked for hangs, and the page waits for it as well.
+            let page = Task { await pageCD() }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            await auth.revokeAndClear()
+            if enrollsAgain { _ = await auth.exchange(code: "c", verifier: "v") }
+            let sent = await page.value
+            XCTAssertFalse(sent)
+            XCTAssertEqual(server.writes.map(\.token), [], "Enrolls again: \(enrollsAgain)")
+        }
+    }
+
     func testARenewalDoesNotUndoASignOut() async throws {
         let auth = AuthManager(oauth: signIn, store: store)
         let renewal = Task { [old] in await auth.validAccessToken(previous: old) }
@@ -316,6 +379,7 @@ private final class StubSignIn: OAuthTokenClient, @unchecked Sendable {
     private var shown: [String] = []
     private var result: Result<RawTokens, OAuthError>
     private var enrolled: RawTokens?
+    private var duration = 0.1
 
     init(answer: Result<RawTokens, OAuthError>) { result = answer }
 
@@ -323,6 +387,12 @@ private final class StubSignIn: OAuthTokenClient, @unchecked Sendable {
     var answer: Result<RawTokens, OAuthError> {
         get { lock.withLock { result } }
         set { lock.withLock { result = newValue } }
+    }
+
+    /// In seconds.
+    var takes: TimeInterval {
+        get { lock.withLock { duration } }
+        set { lock.withLock { duration = newValue } }
     }
 
     /// What enrolling gives; nil fails it.
@@ -333,7 +403,7 @@ private final class StubSignIn: OAuthTokenClient, @unchecked Sendable {
 
     func refresh(refreshToken: String) async throws -> RawTokens {
         lock.withLock { shown.append(refreshToken) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await Task.sleep(nanoseconds: UInt64(takes * 1_000_000_000))
         return try answer.get()
     }
     func exchangeCode(code: String, verifier: String) async throws -> RawTokens {

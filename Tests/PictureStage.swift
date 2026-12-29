@@ -150,7 +150,7 @@ final class PictureStage {
 
 /// The screen as VoiceOver gets it.
 @MainActor
-private enum ScreenReading {
+enum ScreenReading {
     private static var isOn = false
 
     /// SwiftUI describes its views only if something asks for it, as a UI test does.

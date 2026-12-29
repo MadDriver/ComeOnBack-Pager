@@ -39,4 +39,7 @@ enum APIConfig {
 
     /// The system default of 60 leaves the person at the console guessing for a minute.
     static let requestTimeout: TimeInterval = 10
+
+    /// How long a request waits for the sign-in to be renewed. The renewal itself goes on.
+    static let renewalLimit: TimeInterval = 10
 }

@@ -83,6 +83,7 @@ final class APIClient: @unchecked Sendable {
     /// token that was refused, nil if there was none.
     private let onForceLogout: @Sendable (String?) -> Void
     private let now: @Sendable () -> Date
+    private let renewalLimit: TimeInterval
 
     // `@unchecked Sendable` is sound: every stored property is a `let` of a
     // concurrency-safe type (URL, URLSession, the `AuthManager` actor, `@Sendable`
@@ -94,7 +95,8 @@ final class APIClient: @unchecked Sendable {
         auth: AccessTokenProviding,
         onLock: @escaping @Sendable (AppLockState) -> Void = { _ in },
         onForceLogout: @escaping @Sendable (String?) -> Void = { _ in },
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        renewalLimit: TimeInterval = APIConfig.renewalLimit
     ) {
         self.baseURL = baseURL
         self.session = session
@@ -102,6 +104,7 @@ final class APIClient: @unchecked Sendable {
         self.onLock = onLock
         self.onForceLogout = onForceLogout
         self.now = now
+        self.renewalLimit = renewalLimit
     }
 
     // MARK: - Console surface (all initials/team-explicit — the token has no identity)
@@ -325,16 +328,20 @@ final class APIClient: @unchecked Sendable {
         // transient failure keeps the stale token — the reactive 401 path handles it.
         if let expiry = JWTDecoder.claims(from: token)?.expiry,
            expiry.timeIntervalSinceNow < APIConfig.proactiveRefreshWindow {
-            switch await auth.validAccessToken(previous: token) {
-            case .refreshed(let fresh): token = fresh
+            // Half the time: the token still works, and what is asked for has to go out as well.
+            switch await renewal(of: token, within: renewalLimit / 2) {
+            case .refreshed(let fresh): token = try sameEnrollment(fresh, as: token)
             case .loggedOut: onForceLogout(token); throw APIError.unauthorized
-            case .failed: break
+            case .failed:
+                // Signed out during the wait, or enrolled as another console: nothing may go out.
+                guard let current = await auth.currentAccessToken() else { throw Self.enrollmentChanged }
+                token = try sameEnrollment(current, as: token)
             }
         }
 
         var answer = try await execute(path: path, method: method, body: body, extraHeaders: extraHeaders, token: token)
         if answer.1.statusCode == 401 {
-            token = try await renew(refused: token)
+            token = try await renew(refused: token, within: renewalLimit)
             // By now another console may have undone what this write is about.
             guard method == "GET" || now().timeIntervalSince(started) <= APIConfig.boardMaxAge else {
                 throw APIError.transient("No answer from the server, so nothing was sent.")
@@ -363,19 +370,37 @@ final class APIClient: @unchecked Sendable {
         return token
     }
 
-    private func renew(refused token: String) async throws -> String {
-        switch await auth.validAccessToken(previous: token) {
+    private func sameEnrollment(_ token: String, as before: String) throws -> String {
+        guard JWTDecoder.claims(from: token)?.subject == JWTDecoder.claims(from: before)?.subject else {
+            throw Self.enrollmentChanged
+        }
+        return token
+    }
+
+    private func renew(refused token: String, within limit: TimeInterval) async throws -> String {
+        switch await renewal(of: token, within: limit) {
         case .refreshed(let fresh):
-            guard JWTDecoder.claims(from: token)?.subject == JWTDecoder.claims(from: fresh)?.subject else {
-                throw Self.enrollmentChanged
-            }
-            return fresh
+            return try sameEnrollment(fresh, as: token)
         case .loggedOut:
             onForceLogout(token)
             throw APIError.unauthorized
         case .failed(let message):
             throw APIError.transient(message)
         }
+    }
+
+    /// Waits no longer than `limit`, but never stops the renewal itself: the server may have
+    /// replaced the refresh token already, and then the answer is the only way to the next one.
+    private func renewal(of token: String, within limit: TimeInterval) async -> TokenRefreshResult {
+        let (answers, answer) = AsyncStream.makeStream(of: TokenRefreshResult.self)
+        Task { [auth] in answer.yield(await auth.validAccessToken(previous: token)) }
+        let timeout = Task {
+            try await Task.sleep(nanoseconds: UInt64(max(0, limit) * 1_000_000_000))
+            answer.yield(.failed(message: "No answer from the server, so nothing was sent."))
+        }
+        defer { timeout.cancel() }
+        for await first in answers { return first }
+        return .failed(message: "Could not refresh session.") // cancelled
     }
 
     /// Resolve the facility from the token and send the request once.

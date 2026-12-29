@@ -46,14 +46,33 @@ struct AvailableCellView: View {
         }
         .shrinksToFit()
         .frame(minHeight: BoardColumns.rowHeight * scale)
+        .spokenAsOne(spoken)
+        .accessibilityAction(named: "Move \(controller.initials) on position") { move() }
+        .reachedByPhoneAction(waitsForCall ? controller : nil) { controller in
+            Task { await pagingVM.perform(.acknowledge(controller)) }
+        }
     }
+
+    private var waitsForCall: Bool {
+        !controller.registered && controller.beBack.map { $0.acknowledgement != .all } == true
+    }
+
+    private var spoken: [String?] {
+        let who = [controller.initials, controller.name, controller.registered ? nil : "no app"]
+        guard let beBack = controller.beBack else {
+            return who + [controller.atTime.map { "on break \($0.relative(to: pagingVM.now()))" }]
+        }
+        let own = pagingVM.moment(of: beBack).flatMap(pagingVM.clock.timeOnThisIPad)
+        return who + RowSpeech.page(beBack, onThisIPad: own, plan: plan) + [beBack.acknowledgement.spoken]
+            + PageNotice.all(for: [controller], serverTime: pagingVM.serverTime).map(\.text)
+    }
+
+    private func move() { Task { await pagingVM.perform(moveAction) } }
 
     @ViewBuilder
     private var moveButton: some View {
         let moving = pagingVM.isRunning(moveAction)
-        Button {
-            Task { await pagingVM.perform(moveAction) }
-        } label: {
+        Button(action: move) {
             if moving {
                 ProgressView().tint(.accentColor)
             } else {
