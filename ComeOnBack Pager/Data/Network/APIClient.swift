@@ -330,9 +330,12 @@ final class APIClient: @unchecked Sendable {
            expiry.timeIntervalSinceNow < APIConfig.proactiveRefreshWindow {
             // Half the time: the token still works, and what is asked for has to go out as well.
             switch await renewal(of: token, within: renewalLimit / 2) {
-            case .refreshed(let fresh): token = fresh
+            case .refreshed(let fresh): token = try sameEnrollment(fresh, as: token)
             case .loggedOut: onForceLogout(token); throw APIError.unauthorized
-            case .failed: break
+            case .failed:
+                // Signed out during the wait, or enrolled as another console: nothing may go out.
+                guard let current = await auth.currentAccessToken() else { throw Self.enrollmentChanged }
+                token = try sameEnrollment(current, as: token)
             }
         }
 
@@ -367,13 +370,17 @@ final class APIClient: @unchecked Sendable {
         return token
     }
 
+    private func sameEnrollment(_ token: String, as before: String) throws -> String {
+        guard JWTDecoder.claims(from: token)?.subject == JWTDecoder.claims(from: before)?.subject else {
+            throw Self.enrollmentChanged
+        }
+        return token
+    }
+
     private func renew(refused token: String, within limit: TimeInterval) async throws -> String {
         switch await renewal(of: token, within: limit) {
         case .refreshed(let fresh):
-            guard JWTDecoder.claims(from: token)?.subject == JWTDecoder.claims(from: fresh)?.subject else {
-                throw Self.enrollmentChanged
-            }
-            return fresh
+            return try sameEnrollment(fresh, as: token)
         case .loggedOut:
             onForceLogout(token)
             throw APIError.unauthorized

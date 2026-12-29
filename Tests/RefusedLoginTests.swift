@@ -340,6 +340,27 @@ final class RefusedLoginTests: XCTestCase {
         XCTAssertEqual(server.writes.map(\.token), [soon])
     }
 
+    /// The sign-in is renewed ahead of time, so the old token would still be accepted.
+    func testNothingGoesOutOnceSignedOutDuringTheWait() async throws {
+        let soon = StubTokens.make("soon", expiresIn: 20)
+        for enrollsAgain in [false, true] {
+            signIn.takes = 1
+            signIn.enrollment = RawTokens(accessToken: next.accessToken, refreshToken: next.refreshToken, expiresIn: 3600)
+            try store.save(StoredTokens(accessToken: soon, refreshToken: "R1"))
+            let auth = AuthManager(oauth: signIn, store: store)
+            viewModel = PagingViewModel(api: server.makeClient(auth: auth, renewalLimit: 0.6))
+            await viewModel.refresh()
+            // The renewal that the board asked for hangs, and the page waits for it as well.
+            let page = Task { await pageCD() }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            await auth.revokeAndClear()
+            if enrollsAgain { _ = await auth.exchange(code: "c", verifier: "v") }
+            let sent = await page.value
+            XCTAssertFalse(sent)
+            XCTAssertEqual(server.writes.map(\.token), [], "Enrolls again: \(enrollsAgain)")
+        }
+    }
+
     func testARenewalDoesNotUndoASignOut() async throws {
         let auth = AuthManager(oauth: signIn, store: store)
         let renewal = Task { [old] in await auth.validAccessToken(previous: old) }
