@@ -55,12 +55,14 @@ step() {
       xcodegen generate
       ;;
     # Not started ahead: that slows the build by more than it saves.
+    # Two copies of the simulator, which Xcode makes and deletes, share the tests: a minute less.
     # The diagnostics are a system report after a failure: half a minute, and nobody gets it.
     unit-tests)
       pick_simulator
       rm -rf DerivedData/Tests.xcresult # xcodebuild refuses to replace it
       build -destination "platform=iOS Simulator,id=$simulator" -configuration Debug \
-        -resultBundlePath DerivedData/Tests.xcresult -collect-test-diagnostics never test
+        -resultBundlePath DerivedData/Tests.xcresult -collect-test-diagnostics never \
+        -parallel-testing-enabled YES -parallel-testing-worker-count 2 test
       ;;
     test-count) # zero tests fail the step
       xcrun xcresulttool get test-results summary --path DerivedData/Tests.xcresult --compact | jq -er '
