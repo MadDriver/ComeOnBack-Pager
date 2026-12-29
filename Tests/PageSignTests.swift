@@ -88,8 +88,9 @@ final class PageSignTests: XCTestCase {
 
     // MARK: - On the board
 
-    private func showBoard(_ people: [String], teams: [String] = [], text: DynamicTypeSize = .large) throws {
+    private func showBoard(_ people: [String], teams: [String] = [], text: DynamicTypeSize = .large) async throws {
         server.board = BoardJSON.board(controllers: people, teams: teams, serverTime: after16Seconds)
+        await viewModel.refresh()
         try stage.show(HomeScreen(viewModel: self.viewModel).environmentObject(
             SessionStore(auth: AuthManager(oauth: UnusedOAuth(), store: EmptyTokenStore()))
         ), text: text)
@@ -99,7 +100,7 @@ final class PageSignTests: XCTestCase {
         let people = [paged(.refusedAt, "AB"), paged(.pending, "CD"), paged(.acceptedAt, "EF"),
                       paged(.refusedAt, "WM"), paged(.acceptedAt, "HD")]
         for (name, text) in [("page-not-sent", DynamicTypeSize.large), ("page-not-sent-largest-text", .accessibility5)] {
-            try showBoard(people, teams: [BoardJSON.team(3, "WM", "HD")], text: text)
+            try await showBoard(people, teams: [BoardJSON.team(3, "WM", "HD")], text: text)
             let spoken = try await stage.spoken()
             for line in ["Not sent. Call AB.", "May not have gone out. Call CD.", "Not sent. Call WM."] {
                 XCTAssertTrue(spoken.contains { $0.contains(line) }, "\(line) missing: \(spoken)")
@@ -110,11 +111,11 @@ final class PageSignTests: XCTestCase {
 
     func testATeamSaysWhoHasAcknowledgedWhichHalf() async throws {
         func spoken(_ wm: (Bool, Bool), _ hd: (Bool, Bool), _ name: String) async throws -> String {
-            try showBoard([paged(nil, "WM", time: wm.0, position: wm.1), paged(nil, "HD", time: hd.0, position: hd.1)],
+            try await showBoard([paged(nil, "WM", time: wm.0, position: wm.1), paged(nil, "HD", time: hd.0, position: hd.1)],
                           teams: [BoardJSON.team(3, "WM", "HD")])
             try await stage.keep(name)
             let spoken = try await stage.spoken().joined(separator: "; ")
-            try showBoard([paged(nil, "WM", time: wm.0, position: wm.1), paged(nil, "HD", time: hd.0, position: hd.1)],
+            try await showBoard([paged(nil, "WM", time: wm.0, position: wm.1), paged(nil, "HD", time: hd.0, position: hd.1)],
                           teams: [BoardJSON.team(3, "WM", "HD")], text: .accessibility5)
             try await stage.keep(name + "-largest-text")
             return spoken
