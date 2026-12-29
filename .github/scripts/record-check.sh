@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Records the result of a complete ./check on its commit on GitHub, as the status laptop/check that
-# release-gate.sh asks for. Only ./check calls it.
-#   record-check.sh <owner/repo> <full-sha> <success|failure> <description>
+# Records the start or the result of a complete ./check on its commit on GitHub, as the status
+# laptop/check that release-gate.sh asks for. Only ./check calls it.
+#   record-check.sh <owner/repo> <full-sha> <pending|success|failure> <description>
 # Exit code 1 if nothing was recorded; the last line says why.
 set -euo pipefail
 

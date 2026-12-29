@@ -2,8 +2,8 @@
 # Every test and check of this repo, on this Mac. GitHub runs none: a release needs a commit that
 # passed here.
 #   ./check                  everything. A commit without uncommitted changes is checked in a copy of
-#                            its own, and if GitHub has it, the result is recorded on it as the
-#                            status laptop/check, which release-gate.sh asks for
+#                            its own and must be on GitHub: the result is recorded on it as the status
+#                            laptop/check, which release-gate.sh asks for
 #   ./check test             only this job (or release-build); records nothing
 #   ./check --step <name>    one step. After `unit-tests`, `screens` puts what BoardRenderingTests
 #                            drew (made-up data) into build/screens
@@ -116,6 +116,8 @@ usage() {
   exit 2
 }
 
+# A git hook sets these, and then every git command here would work on the caller's checkout.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 cd "$(dirname "$0")"
 # A function, so that bash has read all of it if this file changes meanwhile.
 main() {
@@ -147,6 +149,14 @@ main() {
   [ -z "$(git status --porcelain)" ] || clean="" commit+=" with uncommitted changes"
   where="$commit on $(hostname -s), $(versions)"
   echo "check: $where"
+
+  # From now on an earlier pass no longer counts, also if this run is interrupted.
+  if [ -n "$clean" ] && [ -n "$complete" ]; then
+    .github/scripts/record-check.sh "$github" "$sha" pending "running since $(date '+%F %H:%M')" || {
+      echo "check: nothing ran. To check without recording, name the jobs: ./check $all_jobs" >&2
+      exit 2
+    }
+  fi
 
   RUNNER_TEMP=$(mktemp -d)
   GITHUB_STEP_SUMMARY=$RUNNER_TEMP/summary # where the steps write their counts
