@@ -77,6 +77,7 @@ run "leaves only the start if it is interrupted" 143 "" "pending" 1 "" HAPPENS=i
 run "runs nothing if the start can't be recorded" 2 "nothing ran" "" 0 "" REFUSED=1
 run "runs nothing on a commit that GitHub doesn't know" 2 "Push the commit" "" 0 "" UNKNOWN=1
 run "records nothing for one job" 0 "NOT RECORDED" "" 2 a REFUSED=1
+run "records nothing for the fast check" 0 "NOT RECORDED" "" 2 fast REFUSED=1
 # As in a git hook.
 run "works in a copy, whatever git's variables say" 0 "PASSED after" "pending success" 4 "" \
   GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$PWD/.git/index"

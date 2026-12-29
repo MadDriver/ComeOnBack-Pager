@@ -4,6 +4,8 @@
 #   ./check                  everything. A commit without uncommitted changes is checked in a copy of
 #                            its own and must be on GitHub: the result is recorded on it as the status
 #                            laptop/check, which release-gate.sh asks for
+#   ./check fast             before a merge: compiles the app and its tests; they need a simulator, so none runs.
+#                            Records nothing: a release needs everything
 #   ./check test             only this job (or release-build); records nothing
 #   ./check --step <name>    one step. After `unit-tests`, `screens` puts what BoardRenderingTests
 #                            drew (made-up data) into build/screens
@@ -15,6 +17,7 @@ set -euo pipefail
 
 steps() {
   case $1 in
+    fast) echo scripts generate compile ;;
     test) echo scripts generate unit-tests test-count ;;
     release-build) echo generate release-build ;;
   esac
@@ -42,8 +45,19 @@ pick_simulator() {
   local model runtime
   read -r model runtime <<<"$(newest_ios18)"
   simulator=$(xcrun simctl create "check $$" "$model" "$runtime")
-  trap 'xcrun simctl delete "$simulator" || true' EXIT
+  settings=${SIMULATOR_SETTINGS:-/private/var/tmp/com.apple.CoreSimulator.SimDevice}.$simulator
+  trap 'xcrun simctl delete "$simulator" || true; rm -rf "${settings:?}"' EXIT
   trap 'exit 143' HUP INT TERM
+  silence || echo "check: could not switch off the simulator's phone service, so it holds the Mac's speakers." >&2
+}
+
+# From its first start a new simulator holds the Mac's sound output, because of its phone service.
+# Apple doesn't document this file; `simctl boot --disabledJob` doesn't help.
+silence() {
+  { [ -d "$settings" ] || mkdir -m 700 "$settings"; } && cat >"$settings/disabled.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>com.apple.telephonyutilities.callservicesd</key><true/></dict></plist>
+PLIST
 }
 
 step() {
@@ -53,6 +67,9 @@ step() {
       ;;
     generate)
       xcodegen generate
+      ;;
+    compile)
+      build -destination 'generic/platform=iOS Simulator' -configuration Debug ARCHS="$(uname -m)" build-for-testing
       ;;
     # Not started ahead: that slows the build by more than it saves.
     # Two copies of the simulator, which Xcode makes and deletes, share the tests: a minute less.
@@ -112,7 +129,7 @@ missing=""
 need() { missing+="  $1"$'\n'; }
 
 usage() {
-  echo "usage: ./check${flags:+ [$flags]} [${all_jobs// /|}]..." >&2
+  echo "usage: ./check${flags:+ [$flags]} [fast|${all_jobs// /|}]..." >&2
   exit 2
 }
 
@@ -128,7 +145,7 @@ main() {
 
   jobs=""
   for arg in "$@"; do
-    case " $flags $all_jobs " in
+    case " $flags fast $all_jobs " in
       *" $arg "*) ;;
       *) usage ;;
     esac

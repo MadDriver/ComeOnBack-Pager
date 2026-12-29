@@ -13,6 +13,7 @@ cat >"$work/bin/xcodebuild" <<'XCODEBUILD'
 [ -z "${NO_XCODE:-}" ] || exit 1
 if [ "$1" = -version ]; then printf 'Xcode 1.2\nBuild version 1A2\n'; exit; fi
 (IFS='|'; echo "xcodebuild|$*|") >>"$LOG"
+if grep -q callservicesd "$SIMULATOR_SETTINGS.NEW-UDID/disabled.plist" 2>/dev/null; then echo yes >"$SEEN"; fi
 case " $* " in *" ${FAILS:-nothing} "*) exit 65 ;; esac
 XCODEBUILD
 cat >"$work/bin/xcrun" <<'XCRUN'
@@ -53,7 +54,7 @@ RUNTIMES=$(jq -n --arg t "$type" --arg r "$runtime" '
     supportedDeviceTypes: [$models[] | {identifier: "\($t).\(.)", productFamily: .[:4]}]};
   {runtimes: [runtime("18.10"; ["iPhone-16", "iPad-mini", "iPad-Pro-11-inch-M4-8GB"]),
     runtime("18.5"; ["iPad-old"]), runtime("26.0"; ["iPad-new"])]}')
-export RUNTIMES LOG="$work/log" SENT="$work/sent" PATH="$work/bin:/usr/bin:/bin"
+export RUNTIMES SIMULATOR_SETTINGS="$work/settings" LOG="$work/log" SENT="$work/sent" SEEN="$work/seen" PATH="$work/bin:/usr/bin:/bin"
 passed=0
 failed=0
 result() {
@@ -90,6 +91,8 @@ result "with the number of tests" 1 "$(grep -c '^description=test, release-build
 result "and without this computer's name" 0 "$(grep -c "$(hostname -s)" "$SENT" || true)"
 asked "tests on a new iPad with the newest iOS 18" "$type.iPad-Pro-11-inch-M4-8GB $runtime.iOS-18-10"
 asked "and on no other" "|-destination|platform=iOS Simulator,id=NEW-UDID|"
+result "with its phone service off" yes "$(cat "$work/seen")"
+result "and leaves no settings behind" 0 "$(find "$work" -name "settings.*" | wc -l | tr -d ' ')"
 asked "deletes it afterwards" "xcrun simctl delete NEW-UDID"
 asked "builds the release for a device" "|generic/platform=iOS|-configuration|Release|build|"
 result "counts the tests" 1 "$(grep -c '^7 unit tests: 7 passed' <(sed -n '/== Result/,$p' "$work/out"))"
@@ -106,6 +109,11 @@ try "fails if no test ran" 1 "test test-count FAILED" test TESTS=0
 echo 'exit 1' >.github/scripts/some-test.sh
 try "fails if a script test fails" 1 "test scripts FAILED" test
 git checkout -q .github
+
+try "a fast check compiles" 0 "fast compile ok" fast
+result "and starts no simulator" 0 "$(grep -c simctl "$LOG" || true)"
+recorded "and records nothing" nothing
+try "runs the tests also if the phone service stays on" 0 "could not switch off" test SIMULATOR_SETTINGS=/dev/null/settings
 
 try "stops without Xcode" 2 "Xcode. Choose one" "" NO_XCODE=1
 result "before it runs anything" 0 "$(wc -l <"$LOG" | tr -d ' ')"
