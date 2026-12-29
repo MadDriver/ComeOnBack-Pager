@@ -1,0 +1,14 @@
+# Has to stay, and has to stay switched off on GitHub: the setting counts for every branch and tag, and older ones have a store workflow without a gate under this name. Use appstore-submit.yml.
+name: Old store workflow (do not start)
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  refuse:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Nothing happened. Use appstore-submit.yml."
+          exit 1
