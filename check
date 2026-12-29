@@ -47,13 +47,26 @@ pick_simulator() {
   simulator=$(xcrun simctl create "check $$" "$model" "$runtime")
   trap 'xcrun simctl delete "$simulator" || true' EXIT
   trap 'exit 143' HUP INT TERM
-  start_once || echo "check: could not start the simulator once, so its copies may hold the Mac's speakers." >&2
+  start_once || echo "check: did not see the simulator's phone service open the sound output, so its copies may hold the Mac's speakers." >&2
 }
 
-# The first start of a new simulator holds the Mac's sound output, because of its phone service. Copies
-# of one that was started before don't.
+# In a new simulator the phone service opens the Mac's sound output once, some time during or after the
+# start. Copies of one where that has happened don't open it any more, so wait for it.
 start_once() {
-  xcrun simctl boot "$simulator" && xcrun simctl bootstatus "$simulator" >/dev/null && xcrun simctl shutdown "$simulator"
+  local service seen=1
+  xcrun simctl boot "$simulator" || return 1
+  for _ in $(seq 45); do
+    service=$(xcrun simctl spawn "$simulator" launchctl list 2>/dev/null | awk '/callservicesd/ { print $1 }')
+    if pmset -g assertions | grep -q "Created for PID: ${service:-none}\."; then
+      seen=0
+      sleep "${SIMULATOR_SETTLES:-8}" # stopped at once, it may not have saved that yet
+      break
+    fi
+    sleep 1
+  done
+  xcrun simctl bootstatus "$simulator" >/dev/null
+  xcrun simctl shutdown "$simulator"
+  return $seen
 }
 
 step() {

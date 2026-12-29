@@ -22,6 +22,7 @@ case "$*" in
   "simctl create "*) echo "xcrun $*" >>"$LOG"; echo NEW-UDID ;;
   "simctl boot "*) echo "xcrun $*" >>"$LOG"; [ -z "${NO_START:-}" ] ;;
   "simctl bootstatus "* | "simctl shutdown "*) echo "xcrun $*" >>"$LOG" ;;
+  "simctl spawn NEW-UDID launchctl list") printf '1\t0\tother\n77\t0\tcom.apple.telephonyutilities.callservicesd\n' ;;
   "simctl delete "*) echo "xcrun $*" >>"$LOG" ;;
   *show-sdk-path) [ -z "${NO_SDK:-}" ] ;;
   "xcresulttool get test-results summary "*)
@@ -29,6 +30,11 @@ case "$*" in
   *) echo "unexpected: xcrun $*" >&2; exit 1 ;;
 esac
 XCRUN
+cat >"$work/bin/pmset" <<'PMSET'
+#!/usr/bin/env bash
+echo asked >>"$ASKED"
+[ "$(wc -l <"$ASKED")" -lt 3 ] || echo "  Created for PID: 77. "
+PMSET
 cat >"$work/bin/xcodegen" <<'XCODEGEN'
 #!/usr/bin/env bash
 if [ "$1" = --version ]; then echo "Version: 3.4"; else echo "xcodegen $*" >>"$LOG"; fi
@@ -55,7 +61,7 @@ RUNTIMES=$(jq -n --arg t "$type" --arg r "$runtime" '
     supportedDeviceTypes: [$models[] | {identifier: "\($t).\(.)", productFamily: .[:4]}]};
   {runtimes: [runtime("18.10"; ["iPhone-16", "iPad-mini", "iPad-Pro-11-inch-M4-8GB"]),
     runtime("18.5"; ["iPad-old"]), runtime("26.0"; ["iPad-new"])]}')
-export RUNTIMES LOG="$work/log" SENT="$work/sent" PATH="$work/bin:/usr/bin:/bin"
+export RUNTIMES LOG="$work/log" SENT="$work/sent" ASKED="$work/asked" SIMULATOR_SETTLES=0 PATH="$work/bin:/usr/bin:/bin"
 passed=0
 failed=0
 result() {
@@ -94,6 +100,7 @@ asked "tests on a new iPad with the newest iOS 18" "$type.iPad-Pro-11-inch-M4-8G
 asked "and on no other" "|-destination|platform=iOS Simulator,id=NEW-UDID|"
 result "that was started once before" "boot bootstatus shutdown xcodebuild" \
   "$(sed -nE 's/^xcrun simctl (boot|bootstatus|shutdown) NEW-UDID$/\1/p; s/^(xcodebuild)\|.*platform=iOS Simulator.*/\1/p' "$LOG" | paste -sd' ' -)"
+result "until its phone service opened the sound output" 3 "$(wc -l <"$ASKED" | tr -d ' ')"
 asked "deletes it afterwards" "xcrun simctl delete NEW-UDID"
 asked "builds the release for a device" "|generic/platform=iOS|-configuration|Release|build|"
 result "counts the tests" 1 "$(grep -c '^7 unit tests: 7 passed' <(sed -n '/== Result/,$p' "$work/out"))"
@@ -114,7 +121,7 @@ git checkout -q .github
 try "a fast check compiles" 0 "fast compile ok" fast
 result "and starts no simulator" 0 "$(grep -c simctl "$LOG" || true)"
 recorded "and records nothing" nothing
-try "runs the tests also if that start fails" 0 "could not start" test NO_START=1
+try "runs the tests also if that start fails" 0 "did not see" test NO_START=1
 
 try "stops without Xcode" 2 "Xcode. Choose one" "" NO_XCODE=1
 result "before it runs anything" 0 "$(wc -l <"$LOG" | tr -d ' ')"
