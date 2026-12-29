@@ -143,6 +143,28 @@ final class FacilityClockTests: XCTestCase {
         }
     }
 
+    /// Around midnight on the nights the clocks change as well, where counting the minutes on
+    /// the clock would be an hour off.
+    func testATimeIsReadAsTheServerReadsItAllNight() throws {
+        for facility in zones {
+            let clock = FacilityClock(zone: facility)
+            for (night, moments) in nights {
+                let server = Server(facility: facility, around: moments)
+                var wrong: [String] = []
+                for now in moments.enumerated().filter({ $0.offset % 7 == 0 }).map({ minuteStart($0.element) }) {
+                    for minutes in stride(from: -120, through: 480, by: 5) {
+                        let time = wallTime(at: now.addingTimeInterval(Double(minutes) * Self.minute), in: facility)
+                        let read = clock.moment(of: try BasicTime(time), near: now)
+                        // Which of the two passes is the server's rule, tested above.
+                        guard let meant = server.reads(time, at: now), abs(read.timeIntervalSince(meant)) != 3600 || !server.repeats(time) else { continue }
+                        if read != meant { wrong.append("\(wallTime(at: now, in: facility)): \(time)") }
+                    }
+                }
+                XCTAssertEqual(wrong, [], "\(night), \(facility)")
+            }
+        }
+    }
+
     func testTheIPadsOwnTimeOnlyWhereItDiffers() {
         let winter = moment("2026-01-15T10:45:00-07:00"), summer = moment("2026-06-10T10:45:00-06:00")
         let denver = FacilityClock(zone: "America/Denver")
@@ -302,6 +324,11 @@ private struct Server {
             shown[wallTime(at: date, in: facility), default: []].append(date)
             date += 60
         }
+    }
+
+    func repeats(_ time: String) -> Bool {
+        let all = shown[time] ?? []
+        return zip(all, all.dropFirst()).contains { $1.timeIntervalSince($0) < 12 * 60 * 60 }
     }
 
     func reads(_ time: String, at now: Date) -> Date? {
