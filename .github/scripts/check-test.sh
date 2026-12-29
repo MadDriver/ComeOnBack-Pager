@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests `check` with made-up Xcode tools that only note what they were asked to do.
+# Tests `check` with made-up Xcode tools that only note what they were asked to do, and a made-up
+# GitHub.
 # Needs git and jq.
 set -euo pipefail
 
@@ -18,7 +19,6 @@ cat >"$work/bin/xcrun" <<'XCRUN'
 #!/usr/bin/env bash
 case "$*" in
   "simctl list runtimes -j") echo "$RUNTIMES" ;;
-  "simctl list devices available -j") echo "$DEVICES" ;;
   "simctl create "*) echo "xcrun $*" >>"$LOG"; echo NEW-UDID ;;
   "simctl delete "*) echo "xcrun $*" >>"$LOG" ;;
   *show-sdk-path) [ -z "${NO_SDK:-}" ] ;;
@@ -31,9 +31,17 @@ cat >"$work/bin/xcodegen" <<'XCODEGEN'
 #!/usr/bin/env bash
 if [ "$1" = --version ]; then echo "Version: 3.4"; else echo "xcodegen $*" >>"$LOG"; fi
 XCODEGEN
+cat >"$work/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *"-X POST"*) printf '%s\n' "$@" >"$SENT"; echo lunoho ;;
+  *) git rev-parse HEAD ;;
+esac
+GH
 echo 'echo "script tests ran"' >"$work/repo/.github/scripts/some-test.sh"
 chmod +x "$work/bin/"* "$work/repo/.github/scripts/some-test.sh"
 cp "$root/check" "$work/repo/"
+cp "$root/.github/scripts/record-check.sh" "$work/repo/.github/scripts/"
 cd "$work/repo"
 git init -q
 git add .
@@ -45,9 +53,7 @@ RUNTIMES=$(jq -n --arg t "$type" --arg r "$runtime" '
     supportedDeviceTypes: [$models[] | {identifier: "\($t).\(.)", productFamily: .[:4]}]};
   {runtimes: [runtime("18.10"; ["iPhone-16", "iPad-mini", "iPad-Pro-11-inch-M4-8GB"]),
     runtime("18.5"; ["iPad-old"]), runtime("26.0"; ["iPad-new"])]}')
-DEVICES=$(jq -n --arg r "$runtime" '{devices: {"\($r).iOS-26-0": [{name: "iPad new", udid: "26"}],
-  "\($r).iOS-18-5": [{name: "iPhone 16", udid: "PHONE"}, {name: "iPad (A16)", udid: "OLD-UDID"}]}}')
-export RUNTIMES DEVICES LOG="$work/log" PATH="$work/bin:/usr/bin:/bin" GITHUB_ACTIONS=
+export RUNTIMES LOG="$work/log" SENT="$work/sent" PATH="$work/bin:/usr/bin:/bin"
 passed=0
 failed=0
 result() {
@@ -66,6 +72,7 @@ try() {
   shift 4
   local status=0
   : >"$LOG"
+  rm -f "$SENT"
   # shellcheck disable=SC2086 # several arguments
   env "$@" ./check $args >"$work/out" 2>&1 || status=$?
   tr -s ' ' <"$work/out" >"$work/squeezed"
@@ -74,19 +81,24 @@ try() {
 # asked <test> <text a call must have>
 asked() { result "$1" yes "$(grep -qF -- "$2" "$LOG" && echo yes)"; }
 
+# recorded <test> <state, or nothing>
+recorded() { result "$1" "$2" "$(sed -n 's/^state=//p' "$SENT" 2>/dev/null | grep . || echo nothing)"; }
+
 try "runs both jobs" 0 "PASSED after" ""
+recorded "records that they passed" success
+result "with the number of tests" 1 "$(grep -c '^description=test, release-build in .* s\. 7 unit tests: 7 passed' "$SENT")"
+result "and without this computer's name" 0 "$(grep -c "$(hostname -s)" "$SENT" || true)"
 asked "tests on a new iPad with the newest iOS 18" "$type.iPad-Pro-11-inch-M4-8GB $runtime.iOS-18-10"
 asked "and on no other" "|-destination|platform=iOS Simulator,id=NEW-UDID|"
 asked "deletes it afterwards" "xcrun simctl delete NEW-UDID"
 asked "builds the release for a device" "|generic/platform=iOS|-configuration|Release|build|"
 result "counts the tests" 1 "$(grep -c '^7 unit tests: 7 passed' <(sed -n '/== Result/,$p' "$work/out"))"
-try "on GitHub takes an iPad that is there" 0 "" "--step unit-tests" GITHUB_ACTIONS=true
-result "and makes and deletes none" "id=OLD-UDID" "$(grep -oE 'id=[A-Z-]+|simctl' "$LOG" | paste -sd' ' -)"
-try "on GitHub fails without one" 1 "No iPad simulator" "--step unit-tests" GITHUB_ACTIONS=true DEVICES='{"devices": {}}'
 try "runs only the job asked for" 0 "release-build generate ok" release-build RUNTIMES='{"runtimes": []}'
+recorded "records nothing then" nothing
 result "and not the other" 0 "$(grep -c simctl "$LOG" || true)"
 
 try "fails if the tests fail" 1 "test unit-tests FAILED" "" FAILS=test
+recorded "records that they failed" failure
 asked "still deletes the iPad" "xcrun simctl delete NEW-UDID"
 result "skips the rest of that job" yes "$(tr -s ' ' <"$work/out" | grep -q 'test test-count not run' && echo yes)"
 result "but runs the other one" yes "$(tr -s ' ' <"$work/out" | grep -q 'release-build release-build ok' && echo yes)"
@@ -101,6 +113,9 @@ try "stops without iOS 18" 2 "An iOS 18 simulator runtime" test RUNTIMES='{"runt
 try "stops without the iOS SDK" 2 "Xcode's iOS SDK" release-build NO_SDK=1
 try "refuses an unknown job" 2 "usage" nonsense
 try "refuses an unknown step" 2 "usage" "--step nonsense"
+echo x >>.github/scripts/some-test.sh
+try "says that the folder has other code than the commit" 1 "with uncommitted changes" ""
+recorded "and records nothing" nothing
 rm "$work/bin/xcodegen"
 try "stops without XcodeGen" 2 "xcodegen" ""
 

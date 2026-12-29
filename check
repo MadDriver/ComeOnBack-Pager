@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Runs the jobs of ci.yml on this Mac, and says how long each step took. ci.yml calls the same
-# steps one by one, so a change here is a change for both.
-#   ./check                  all jobs
-#   ./check test             only this one (or release-build)
-#   ./check --step <name>    one step, for ci.yml
-# It uses the active Xcode (xcode-select or DEVELOPER_DIR); ci.yml picks its own versions.
-# It installs nothing, uploads nothing and needs no signing key, so it is safe to run twice.
+# Every test and check of this repo, on this Mac. GitHub runs none: a release needs a commit that
+# passed here.
+#   ./check                  everything. A commit without uncommitted changes is checked in a copy of
+#                            its own and must be on GitHub: the result is recorded on it as the status
+#                            laptop/check, which release-gate.sh asks for
+#   ./check test             only this job (or release-build); records nothing
+#   ./check --step <name>    one step. After `unit-tests`, `screens` puts what BoardRenderingTests
+#                            drew (made-up data) into build/screens
+# It uses the active Xcode (xcode-select or DEVELOPER_DIR). It installs nothing and needs no signing
+# key, so it is safe to run twice, also at the same time.
+# What it can't see: release.yml builds the uploaded app itself, signed and with GitHub's Xcode. It fails there before anything is uploaded, if that build does.
 # Exit code: 0 passed, 1 failed, 2 something is missing and nothing ran.
 set -euo pipefail
 
@@ -22,7 +26,7 @@ build() {
     -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO "$@"
 }
 
-# The newest iOS 18 with the iPad that GitHub's tests run on, or any other iPad: "<model> <runtime>".
+# The newest iOS 18 with an 11-inch iPad Pro, or any other iPad: "<model> <runtime>".
 newest_ios18() {
   xcrun simctl list runtimes -j | jq -r '
     [.runtimes[] | select(.isAvailable and (.identifier | contains("iOS-18")))]
@@ -33,16 +37,8 @@ newest_ios18() {
     | "\(.) \($runtime)"'
 }
 
-# Sets $simulator. GitHub's machine is ours alone, so take an iPad it has: their names change with
-# its image. Elsewhere somebody may be using the ones there are, so make one and delete it again.
+# Sets $simulator. Somebody may be using the ones there are, so make one and delete it again.
 pick_simulator() {
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    simulator=$(xcrun simctl list devices available -j | jq -r '
-      [.devices | to_entries[] | select(.key | contains("iOS-18")) | .value[]
-       | select(.name | startswith("iPad"))][0].udid // empty')
-    [ -n "$simulator" ] || { echo "::error::No iPad simulator on an iOS 18 runtime."; exit 1; }
-    return
-  fi
   local model runtime
   read -r model runtime <<<"$(newest_ios18)"
   simulator=$(xcrun simctl create "check $$" "$model" "$runtime")
@@ -59,21 +55,28 @@ step() {
       xcodegen generate
       ;;
     # Not started ahead: that slows the build by more than it saves.
+    # Two copies of the simulator, which Xcode makes and deletes, share the tests: a minute less.
     # The diagnostics are a system report after a failure: half a minute, and nobody gets it.
     unit-tests)
       pick_simulator
       rm -rf DerivedData/Tests.xcresult # xcodebuild refuses to replace it
       build -destination "platform=iOS Simulator,id=$simulator" -configuration Debug \
-        -resultBundlePath DerivedData/Tests.xcresult -collect-test-diagnostics never test
+        -resultBundlePath DerivedData/Tests.xcresult -collect-test-diagnostics never \
+        -parallel-testing-enabled YES -parallel-testing-worker-count 2 test
       ;;
     test-count) # zero tests fail the step
       xcrun xcresulttool get test-results summary --path DerivedData/Tests.xcresult --compact | jq -er '
         if .totalTestCount > 0
         then "\(.totalTestCount) unit tests: \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped"
+          + if (.expectedFailures // 0) > 0 then ", \(.expectedFailures) failed as expected" else "" end
         else empty end' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
       ;;
     release-build)
       build -destination 'generic/platform=iOS' -configuration Release build
+      ;;
+    screens)
+      rm -rf build/screens
+      xcrun xcresulttool export attachments --path DerivedData/Tests.xcresult --output-path build/screens
       ;;
     *) usage ;;
   esac
@@ -100,65 +103,117 @@ tools() {
 
 versions() { echo "$xcode, XcodeGen $(xcodegen --version | awk '{ print $NF }')"; }
 
+github=MadDriver/ComeOnBack-Pager
+all_jobs="test release-build"
+flags=""
+reports=DerivedData/Tests.xcresult
+#--- the rest is the same in android, ios and pager
 missing=""
 need() { missing+="  $1"$'\n'; }
 
 usage() {
-  echo "usage: ./check [test|release-build]..." >&2
+  echo "usage: ./check${flags:+ [$flags]} [${all_jobs// /|}]..." >&2
   exit 2
 }
 
+# A git hook sets these, and then every git command here would work on the caller's checkout.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 cd "$(dirname "$0")"
-if [ "${1:-}" = --step ]; then
-  step "${2:-}"
-  exit
-fi
+# A function, so that bash has read all of it if this file changes meanwhile.
+main() {
+  if [ "${1:-}" = --step ]; then
+    step "${2:-}"
+    exit
+  fi
 
-jobs=""
-for arg in "$@"; do
-  case $arg in
-    test | release-build) jobs+=" $arg" ;;
-    *) usage ;;
-  esac
-done
-jobs=${jobs:-test release-build}
-
-tools "$jobs"
-if [ -n "$missing" ]; then
-  printf 'check: nothing ran, because this is missing:\n%s' "$missing" >&2
-  exit 2
-fi
-
-commit=$(git rev-parse --short HEAD)
-[ -z "$(git status --porcelain)" ] || commit+=" with uncommitted changes"
-where="$commit on $(hostname -s), $(versions)"
-echo "check: $where"
-
-# test-count writes its line where it does on GitHub.
-GITHUB_STEP_SUMMARY=$(mktemp)
-export GITHUB_STEP_SUMMARY
-trap 'rm -f "$GITHUB_STEP_SUMMARY"' EXIT
-
-status=0
-results=""
-for job in $jobs; do
-  failed=""
-  for name in $(steps "$job"); do
-    if [ -n "$failed" ]; then
-      results+=$(printf '%-16s %-24s not run' "$job" "$name")$'\n'
-      continue
-    fi
-    printf '\n== %s: %s\n' "$job" "$name"
-    start=$SECONDS
-    result=ok
-    # Its own process, because bash ignores set -e in a function called from an `if`.
-    ./check --step "$name" || { result=FAILED failed=1 status=1; }
-    results+=$(printf '%-16s %-24s %-7s %5d s' "$job" "$name" "$result" $((SECONDS - start)))$'\n'
+  jobs=""
+  for arg in "$@"; do
+    case " $flags $all_jobs " in
+      *" $arg "*) ;;
+      *) usage ;;
+    esac
+    if [ "$arg" = --no-cache ]; then export CHECK_BUILD_CACHE=--no-build-cache; else jobs+=" $arg"; fi
   done
-done
+  complete=""
+  [ -n "$jobs" ] || complete=yes jobs=$all_jobs
 
-printf '\n== Result\n%s' "$results"
-cat "$GITHUB_STEP_SUMMARY"
-[ "$status" = 0 ] && verdict=PASSED || verdict=FAILED
-echo "$verdict after $SECONDS s: $where"
-exit "$status"
+  tools "$jobs"
+  if [ -n "$missing" ]; then
+    printf 'check: nothing ran, because this is missing:\n%s' "$missing" >&2
+    exit 2
+  fi
+
+  sha=$(git rev-parse HEAD)
+  commit=$(git rev-parse --short HEAD)
+  clean=yes
+  [ -z "$(git status --porcelain)" ] || clean="" commit+=" with uncommitted changes"
+  where="$commit on $(hostname -s), $(versions)"
+  echo "check: $where"
+
+  # From now on an earlier pass no longer counts, also if this run is interrupted.
+  if [ -n "$clean" ] && [ -n "$complete" ]; then
+    .github/scripts/record-check.sh "$github" "$sha" pending "running since $(date '+%F %H:%M')" || {
+      echo "check: nothing ran. To check without recording, name the jobs: ./check $all_jobs" >&2
+      exit 2
+    }
+  fi
+
+  RUNNER_TEMP=$(mktemp -d)
+  GITHUB_STEP_SUMMARY=$RUNNER_TEMP/summary # where the steps write their counts
+  export RUNNER_TEMP GITHUB_STEP_SUMMARY
+  touch "$GITHUB_STEP_SUMMARY"
+  trap 'rm -rf "$RUNNER_TEMP"' EXIT
+  trap 'exit 143' HUP INT TERM
+
+  # Without the files that git ignores, and out of reach of whoever edits here meanwhile.
+  here=$PWD
+  if [ -n "$clean" ]; then
+    git clone -q --shared --no-checkout . "$RUNNER_TEMP/commit"
+    cd "$RUNNER_TEMP/commit"
+    git checkout -q --detach "$sha"
+  fi
+
+  status=0
+  results=""
+  for job in $jobs; do
+    failed=""
+    for name in $(steps "$job"); do
+      if [ -n "$failed" ]; then
+        results+=$(printf '%-16s %-24s not run' "$job" "$name")$'\n'
+        continue
+      fi
+      printf '\n== %s: %s\n' "$job" "$name"
+      start=$SECONDS
+      result=ok
+      # Its own process, because bash ignores set -e in a function called from an `if`.
+      ./check --step "$name" || { result=FAILED failed=1 status=1; }
+      results+=$(printf '%-16s %-24s %-7s %5d s' "$job" "$name" "$result" $((SECONDS - start)))$'\n'
+    done
+  done
+
+  printf '\n== Result\n%s' "$results"
+  cat "$GITHUB_STEP_SUMMARY"
+  [ "$status" = 0 ] && verdict=PASSED || verdict=FAILED
+  echo "$verdict after $SECONDS s: $where"
+
+  # The copy goes away; what explains a failure stays, in a folder that git ignores.
+  if [ "$status" != 0 ] && [ -n "$clean" ]; then
+    rm -rf "$here/build/failed-check"
+    for report in $reports; do
+      [ -e "$report" ] || continue
+      mkdir -p "$here/build/failed-check"
+      cp -R "$report" "$here/build/failed-check/"
+      echo "see build/failed-check/$(basename "$report")"
+    done
+  fi
+
+  if [ -z "$clean" ] || [ -z "$complete" ]; then
+    echo "NOT RECORDED on GitHub: only a complete run of a commit without uncommitted changes is."
+  else
+    [ "$status" = 0 ] && state=success || state=failure
+    counts=$(tr '\n' ';' <"$GITHUB_STEP_SUMMARY" | sed -E 's/;$//; s/;/; /g; s/  +/ /g')
+    .github/scripts/record-check.sh "$github" "$sha" "$state" "${jobs// /, } in $SECONDS s. $counts" || true
+  fi
+  exit "$status"
+}
+main "$@"
