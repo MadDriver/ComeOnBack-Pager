@@ -93,7 +93,7 @@ result "and without this computer's name" 0 "$(grep -c "$(hostname -s)" "$SENT" 
 asked "tests on a new iPad with the newest iOS 18" "$type.iPad-Pro-11-inch-M4-8GB $runtime.iOS-18-10"
 asked "and on no other" "|-destination|platform=iOS Simulator,id=NEW-UDID|"
 result "that was started once before" "boot bootstatus shutdown xcodebuild" \
-  "$(sed -n 's/^xcrun simctl \(boot[a-z]*\|shutdown\) NEW-UDID$/\1/p; s/^\(xcodebuild\)|.*platform=iOS Simulator.*/\1/p' "$LOG" | paste -sd' ' -)"
+  "$(sed -nE 's/^xcrun simctl (boot|bootstatus|shutdown) NEW-UDID$/\1/p; s/^(xcodebuild)\|.*platform=iOS Simulator.*/\1/p' "$LOG" | paste -sd' ' -)"
 asked "deletes it afterwards" "xcrun simctl delete NEW-UDID"
 asked "builds the release for a device" "|generic/platform=iOS|-configuration|Release|build|"
 result "counts the tests" 1 "$(grep -c '^7 unit tests: 7 passed' <(sed -n '/== Result/,$p' "$work/out"))"
