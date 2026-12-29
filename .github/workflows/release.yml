@@ -13,7 +13,7 @@ on:
 
 permissions:
   contents: read
-  actions: read # ci-gate.sh reads the commit's CI results
+  statuses: read # release-gate.sh reads what ./check recorded
 
 # Never let two releases race the TestFlight upload.
 concurrency:
@@ -30,12 +30,12 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - name: Require this commit's CI jobs
+      # Before anything is built. The dry run uploads nothing, so it needs no proof.
+      - name: Require that ./check passed on this commit
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUIRED_JOBS: test release-build
-        run: .github/scripts/ci-gate.sh "$(git rev-parse HEAD)"
+        run: .github/scripts/release-gate.sh "$(git rev-parse HEAD)"
 
       # Coupling guard: the pushed tag (e.g. v1.0) must match MARKETING_VERSION in
       # project.yml (the XcodeGen source of truth). Skipped on workflow_dispatch.
@@ -56,13 +56,13 @@ jobs:
       # macos-15 image ships a RELEASE (non-beta) Xcode 26, so CI binaries are App Store
       # Review-eligible — unlike the dev Mac's beta-only device toolchain.
       - name: Select Xcode 26
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: '26'
 
       # The .xcodeproj is generated — fastlane lanes regenerate too, but the unsigned
       # fallback path below uses raw xcodebuild and needs the project to exist.
-      # The same version as ci.yml. On the PATH because the fastlane lanes call it by name.
+      # On the PATH because the fastlane lanes call it by name.
       - name: Generate the Xcode project
         env:
           XCODEGEN_VERSION: 2.49.1
@@ -76,11 +76,12 @@ jobs:
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
 
       - name: Set up Ruby + bundler
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
         with:
           ruby-version: '3.3'
           bundler-cache: true
 
+      # appstore-gate.sh looks for this name.
       - name: Build + upload to TestFlight
         if: env.IS_DRY_RUN == 'false' && env.HAS_ASC == 'true' && env.HAS_MATCH == 'true'
         env:
@@ -110,10 +111,14 @@ jobs:
           xcodebuild build -project "ComeOnBack Pager.xcodeproj" -scheme ComeOnBackPager \
             -destination 'generic/platform=iOS' -configuration Release CODE_SIGNING_ALLOWED=NO
 
-      - name: Upload .ipa artifact
+      # Only to look into a failure. It must not fail a release: appstore-gate.sh accepts only a
+      # green run.
+      - name: Keep the .ipa of a failed release
+        if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-ipa
           path: build/ComeOnBackPager.ipa
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3

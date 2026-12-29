@@ -23,6 +23,14 @@ def marketing_version
     UI.user_error!("Couldn't read MARKETING_VERSION from project.yml")
 end
 
+# For the lanes that send Apple something. appstore.yml calls them only after its gate.
+def warn_bypass
+  return if ENV["GITHUB_ACTIONS"] == "true"
+  UI.important("THIS BYPASSES THE RELEASE CHECK. Nothing here asks whether this code or build passed " \
+               "its tests. The checked way: push the tag v<version> for TestFlight (release.yml), " \
+               "then run appstore.yml on GitHub.")
+end
+
 platform :ios do
   # The .xcodeproj is generated (XcodeGen). Every build lane regenerates first so a
   # fresh checkout — CI or local — never depends on a stale/absent project.
@@ -104,6 +112,7 @@ platform :ios do
 
   desc "Build and upload to TestFlight (local: automatic signing). Creds via scripts/pager-release.sh."
   lane :beta do
+    warn_bypass
     configure_asc_api_key
     build_appstore_ipa
     upload_to_testflight(skip_waiting_for_build_processing: true)
@@ -125,6 +134,7 @@ platform :ios do
   desc "Prepare the App Store version: push repo metadata (+screenshots unless " \
        "screenshots:false), attach the soaked build, precheck — STOP before submit."
   lane :prepare do |options|
+    warn_bypass
     configure_asc_api_key
     version = options[:version] || marketing_version
     build   = (options[:build] ||
@@ -151,11 +161,16 @@ platform :ios do
                "scripts/pager-release.sh submit")
   end
 
-  desc "Submit the prepared App Store version for review (agent-confirmed). Refuses beta Xcode."
-  lane :submit do
+  desc "Submit the prepared App Store version for review (agent-confirmed). Refuses beta Xcode. " \
+       "Options: version:<x.y.z> with build:<n>; without them the latest TestFlight build is submitted."
+  lane :submit do |options|
+    warn_bypass
     ensure_release_toolchain
     configure_asc_api_key
+    chosen = options[:build] ? { app_version: options[:version], build_number: options[:build].to_s } : {}
     upload_to_app_store(
+      **chosen,
+      skip_app_version_update: true,        # submits the prepared version, never renames it
       app_identifier:     APP_IDENTIFIER,
       skip_binary_upload: true,
       skip_metadata:      true,
@@ -169,7 +184,6 @@ platform :ios do
 
   # ---------------------------------------------------------------------------
   # CI. GitHub Actions on macos-15 (see .github/workflows/):
-  #   ci.yml      — unit tests + unsigned Release compile (raw xcodebuild, no fastlane)
   #   release.yml — v<version> tag → beta_ci → TestFlight
   #   appstore.yml — manual gated prepare/submit
   # ---------------------------------------------------------------------------
