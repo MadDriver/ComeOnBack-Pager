@@ -4,6 +4,8 @@
 #   ./check                  everything. A commit without uncommitted changes is checked in a copy of
 #                            its own and must be on GitHub: the result is recorded on it as the status
 #                            laptop/check, which release-gate.sh asks for
+#   ./check fast             before a merge: compiles the app and its tests; they need a simulator, so none runs.
+#                            Records nothing: a release needs everything
 #   ./check test             only this job (or release-build); records nothing
 #   ./check --step <name>    one step. After `unit-tests`, `screens` puts what BoardRenderingTests
 #                            drew (made-up data) into build/screens
@@ -15,6 +17,7 @@ set -euo pipefail
 
 steps() {
   case $1 in
+    fast) echo scripts generate compile ;;
     test) echo scripts generate unit-tests test-count ;;
     release-build) echo generate release-build ;;
   esac
@@ -44,6 +47,26 @@ pick_simulator() {
   simulator=$(xcrun simctl create "check $$" "$model" "$runtime")
   trap 'xcrun simctl delete "$simulator" || true' EXIT
   trap 'exit 143' HUP INT TERM
+  start_once || echo "check: did not see the simulator's phone service open the sound output, so its copies may hold the Mac's speakers." >&2
+}
+
+# In a new simulator the phone service opens the Mac's sound output once, some time during or after the
+# start. Copies of one where that has happened don't open it any more, so wait for it.
+start_once() {
+  local service seen=1
+  xcrun simctl boot "$simulator" || return 1
+  for _ in $(seq 45); do
+    service=$(xcrun simctl spawn "$simulator" launchctl list 2>/dev/null | awk '/callservicesd/ { print $1 }')
+    if pmset -g assertions | grep -q "Created for PID: ${service:-none}\."; then
+      seen=0
+      sleep "${SIMULATOR_SETTLES:-8}" # stopped at once, it may not have saved that yet
+      break
+    fi
+    sleep 1
+  done
+  xcrun simctl bootstatus "$simulator" >/dev/null
+  xcrun simctl shutdown "$simulator"
+  return $seen
 }
 
 step() {
@@ -53,6 +76,9 @@ step() {
       ;;
     generate)
       xcodegen generate
+      ;;
+    compile)
+      build -destination 'generic/platform=iOS Simulator' -configuration Debug ARCHS="$(uname -m)" build-for-testing
       ;;
     # Not started ahead: that slows the build by more than it saves.
     # Two copies of the simulator, which Xcode makes and deletes, share the tests: a minute less.
@@ -112,7 +138,7 @@ missing=""
 need() { missing+="  $1"$'\n'; }
 
 usage() {
-  echo "usage: ./check${flags:+ [$flags]} [${all_jobs// /|}]..." >&2
+  echo "usage: ./check${flags:+ [$flags]} [fast|${all_jobs// /|}]..." >&2
   exit 2
 }
 
@@ -128,7 +154,7 @@ main() {
 
   jobs=""
   for arg in "$@"; do
-    case " $flags $all_jobs " in
+    case " $flags fast $all_jobs " in
       *" $arg "*) ;;
       *) usage ;;
     esac
