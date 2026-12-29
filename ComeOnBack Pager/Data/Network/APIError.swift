@@ -25,7 +25,8 @@ enum APIError: Error, Equatable {
     /// 404 — resource gone (e.g. acknowledging a cancelled be-back); refetch state.
     case notFound(message: String?)
     /// 409 — server truth wins; refetch state.
-    case conflict(code: String?, message: String?)
+    /// `current` is what the write is about as it is now, if the write said what it had seen.
+    case conflict(code: String?, message: String?, current: BoardPart? = nil)
     /// 410 — this build is past the sunset; the blocking upgrade screen is shown.
     case upgradeRequired
     /// Any other non-2xx (incl. 5xx).
@@ -59,9 +60,14 @@ extension APIError {
 
     var code: String? {
         switch self {
-        case .conflict(let code, _), .server(_, let code, _), .forbidden(let code, _): return code
+        case .conflict(let code, _, _), .server(_, let code, _), .forbidden(let code, _): return code
         default: return nil
         }
+    }
+
+    var current: BoardPart? {
+        guard case .conflict(_, _, let current) = self else { return nil }
+        return current
     }
 
     /// Why a write failed, in words for the person at the console. Says nothing about what
@@ -72,10 +78,10 @@ extension APIError {
             return "No answer from the server, so it may or may not have gone through."
         case .transient(let message):
             return message
-        case .conflict(code: "already_assigned", message: _):
+        case .conflict(code: "already_assigned", message: _, current: _):
             // The server's own text advises cancelling, which would cancel a real page.
             return "Someone has already been paged for this plan."
-        case .notFound(let message), .conflict(_, let message):
+        case .notFound(let message), .conflict(_, let message, _):
             return message ?? "The server refused it."
         case .server(let status, _, let message):
             return message ?? "The server reported an error (\(status))."
@@ -95,6 +101,17 @@ struct APIErrorEnvelope: Decodable, Equatable {
     struct Body: Decodable, Equatable {
         let code: String?
         let message: String?
+        /// Lenient: a board part that can't be read must not hide the code.
+        let current: BoardPart?
+
+        enum CodingKeys: String, CodingKey { case code, message, current }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            code = try c.decodeIfPresent(String.self, forKey: .code)
+            message = try c.decodeIfPresent(String.self, forKey: .message)
+            current = try? c.decode(BoardPart.self, forKey: .current)
+        }
     }
     let error: Body?
 

@@ -52,15 +52,13 @@ private struct SendResultsEnvelope: Decodable {
     let results: [SendResult]
 }
 
-/// The new `rev`s in the answer to a write that sent `seen`.
+/// The new marks in the answer to a write that sent `seen`.
 private struct SeenEnvelope: Decodable {
-    struct Seen: Decodable { let people: [String: String] }
     let seen: Seen
 }
 
 /// The answer to a pairing that sent `seen`.
 struct NewTeam: Decodable {
-    struct Seen: Decodable { let people: [String: String] }
     let id: Int
     let seen: Seen
 }
@@ -68,9 +66,10 @@ struct NewTeam: Decodable {
 /// The result of a conditional facility-status GET.
 enum StatusResult {
     /// A 200: the fresh facility payload and its new ETag (nil if the server sent none).
-    case modified(Facility, etag: String?)
+    /// `serverTime` is the server's clock, nil if it didn't say.
+    case modified(Facility, etag: String?, serverTime: Date?)
     /// A 304: nothing changed since the sent ETag — keep the cached board.
-    case notModified
+    case notModified(serverTime: Date?)
 }
 
 final class APIClient: @unchecked Sendable {
@@ -113,76 +112,77 @@ final class APIClient: @unchecked Sendable {
         var headers: [String: String] = [:]
         if let etag { headers["If-None-Match"] = etag }
         let (data, http) = try await perform(path: "", method: "GET", extraHeaders: headers)
-        if http.statusCode == 304 { return .notModified }
+        let serverTime = HTTPTime.date(from: http.value(forHTTPHeaderField: "Date"))
+        if http.statusCode == 304 { return .notModified(serverTime: serverTime) }
         if (200..<300).contains(http.statusCode) {
             let facility = try decodeFacility(data)
-            return .modified(facility, etag: http.value(forHTTPHeaderField: "Etag"))
+            return .modified(facility, etag: http.value(forHTTPHeaderField: "Etag"), serverTime: serverTime)
         }
         throw mapError(status: http.statusCode, data: data)
     }
 
+    // Every write below takes `seen`, what was on screen when it was decided: 409 `changed` if
+    // something in it is different by now. It returns the new marks of what it touched and what
+    // was as seen. Nil without `seen`, or from an older server, which ignores it.
+
     /// `POST /controllers/signin {"initials":[…]}` — batch; per-initials results
     /// ignored (the board refetch reflects the truth).
-    func signIn(initials: [String]) async throws {
-        _ = try await send(path: "controllers/signin", method: "POST", body: ["initials": initials])
+    func signIn(initials: [String], seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "controllers/signin", method: "POST", body: ["initials": initials], seen: seen)
     }
 
     /// `POST /controllers/signout {"initials":[…]}` — batch.
-    func signOut(initials: [String]) async throws {
-        _ = try await send(path: "controllers/signout", method: "POST", body: ["initials": initials])
+    func signOut(initials: [String], seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "controllers/signout", method: "POST", body: ["initials": initials], seen: seen)
     }
 
     /// `POST /controllers/{initials}/beback {time, forPosition?}` — page (201).
-    func submitBeBack(initials: String, time: String, forPosition: String?) async throws {
-        var body: [String: Any] = ["time": time]
-        if let forPosition { body["forPosition"] = forPosition }
-        _ = try await send(path: "controllers/\(pathSafe(initials))/beback", method: "POST", body: body)
+    func submitBeBack(initials: String, time: String, forPosition: String?, seen: Seen? = nil) async throws -> Seen? {
+        try await write(
+            path: "controllers/\(pathSafe(initials))/beback", method: "POST", body: pageBody(time, forPosition), seen: seen
+        )
     }
 
     /// `DELETE /controllers/{initials}/beback` — cancel a page.
-    func removeBeBack(initials: String) async throws {
-        _ = try await send(path: "controllers/\(pathSafe(initials))/beback", method: "DELETE")
+    func removeBeBack(initials: String, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "controllers/\(pathSafe(initials))/beback", method: "DELETE", seen: seen)
     }
 
-    /// `POST /controllers/{initials}/position {position?, seen?, since?}` — move on position.
-    /// With `seen`, the `rev` of each person as the board showed them: 409 `changed` if one
-    /// differs. With `since`, their time there counts from then instead of now.
+    /// `POST /controllers/{initials}/position {position?, since?}` — move on position. With
+    /// `since`, their time there counts from then instead of now; older servers ignore it.
     func moveOnPosition(
-        initials: String, position: String?, seen: [String: String]? = nil, since: Date? = nil
-    ) async throws {
-        let body = positionBody(position, seen: seen, since: since.map(ISO8601Time.string))
-        _ = try await send(path: "controllers/\(pathSafe(initials))/position", method: "POST", body: body)
+        initials: String, position: String?, seen: Seen? = nil, since: Date? = nil
+    ) async throws -> Seen? {
+        let body = positionBody(position, since: since.map(ISO8601Time.string))
+        return try await write(path: "controllers/\(pathSafe(initials))/position", method: "POST", body: body, seen: seen)
     }
 
-    /// `DELETE /controllers/{initials}/position {seen?}` — move off position. Returns the `rev`
-    /// of whoever this took off, by initials: somebody who was off already isn't in it. Nil
-    /// without `seen`, or from an older server.
-    func moveOffPosition(initials: String, seen: [String: String]? = nil) async throws -> [String: String]? {
-        try await moveOff(path: "controllers/\(pathSafe(initials))/position", seen: seen)
-    }
-
-    private func moveOff(path: String, seen: [String: String]?) async throws -> [String: String]? {
-        let data = try await send(path: path, method: "DELETE", body: seen.map { ["seen": ["people": $0]] })
-        return (try? JSONDecoder().decode(SeenEnvelope.self, from: data))?.seen.people
+    /// `DELETE /controllers/{initials}/position` — move off position. Somebody who was off
+    /// already isn't in the answer.
+    func moveOffPosition(initials: String, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "controllers/\(pathSafe(initials))/position", method: "DELETE", seen: seen)
     }
 
     /// `POST /controllers/{initials}/beback/acknowledge {time, forPosition?}` — acknowledge
     /// on behalf of an unregistered controller (M0 console route). The body is the page that
     /// was on screen: 409 `recall_changed` if its time is no longer the current one. Older
     /// servers ignore the body.
-    func ackBeBack(initials: String, time: String, forPosition: String?) async throws {
-        var body: [String: Any] = ["time": time]
-        if let forPosition { body["forPosition"] = forPosition }
-        _ = try await send(
-            path: "controllers/\(pathSafe(initials))/beback/acknowledge", method: "POST", body: body
+    func ackBeBack(initials: String, time: String, forPosition: String?, seen: Seen? = nil) async throws -> Seen? {
+        try await write(
+            path: "controllers/\(pathSafe(initials))/beback/acknowledge", method: "POST",
+            body: pageBody(time, forPosition), seen: seen
         )
     }
 
-    /// Older servers ignore `seen` and `since`.
-    private func positionBody(_ position: String?, seen: [String: String]?, since: Any?) -> [String: Any] {
+    private func pageBody(_ time: String, _ forPosition: String?) -> [String: Any] {
+        var body: [String: Any] = ["time": time]
+        if let forPosition { body["forPosition"] = forPosition }
+        return body
+    }
+
+    private func positionBody(_ position: String?, since: Any?) -> [String: Any] {
         var body: [String: Any] = [:]
         if let position { body["position"] = position }
-        if let seen { body["seen"] = ["people": seen] }
         if let since { body["since"] = since }
         return body
     }
@@ -207,88 +207,93 @@ final class APIClient: @unchecked Sendable {
 
     // MARK: - R2 console surface: training teams
 
-    /// `POST /teams {"ojti","trainee",seen?}` — pair a team (201). 409 if either isn't
+    /// `POST /teams {"ojti","trainee"}` — pair a team (201). 409 if either isn't
     /// signed in / already teamed. The trainee goes wherever the instructor is, and is paged if
     /// the instructor is. Returns the team only if `seen` was sent and understood.
-    @discardableResult
-    func createTeam(ojti: String, trainee: String, seen: [String: String]? = nil) async throws -> NewTeam? {
-        var body: [String: Any] = ["ojti": ojti, "trainee": trainee]
-        if let seen { body["seen"] = ["people": seen] }
-        let data = try await send(path: "teams", method: "POST", body: body)
+    func createTeam(ojti: String, trainee: String, seen: Seen? = nil) async throws -> NewTeam? {
+        let body = ["ojti": ojti, "trainee": trainee]
+        let data = try await send(path: "teams", method: "POST", body: with(seen, body))
         return try? JSONDecoder().decode(NewTeam.self, from: data)
     }
 
-    /// `POST /teams/{id}/since {since, seen}` — when their time where they are now started, by
+    /// `POST /teams/{id}/since {since}` — when their time where they are now started, by
     /// initials. Nothing else changes, and no phone is told.
-    func changeTeamSince(id: Int, since: [String: Date], seen: [String: String]) async throws {
-        _ = try await send(path: "teams/\(id)/since", method: "POST", body: [
-            "since": since.mapValues(ISO8601Time.string), "seen": ["people": seen],
-        ])
+    func changeTeamSince(id: Int, since: [String: Date], seen: Seen) async throws -> Seen? {
+        try await write(
+            path: "teams/\(id)/since", method: "POST", body: ["since": since.mapValues(ISO8601Time.string)], seen: seen
+        )
     }
 
-    /// `DELETE /teams/{id} {seen?}` — split. A trainee on position also goes off it, and a paged
-    /// one's page is cancelled; the instructor stays as they are. Older servers move nobody and
-    /// ignore `seen`. Returns the `rev` of both after it, as moving off position does.
-    func splitTeam(id: Int, seen: [String: String]? = nil) async throws -> [String: String]? {
-        try await moveOff(path: "teams/\(id)", seen: seen)
+    /// `DELETE /teams/{id}` — split. A trainee on position also goes off it, and a paged
+    /// one's page is cancelled; the instructor stays as they are. Older servers move nobody.
+    func splitTeam(id: Int, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "teams/\(id)", method: "DELETE", seen: seen)
     }
 
     /// `POST /teams/{id}/beback {time, forPosition?}` — page both members (201).
-    func pageTeam(id: Int, time: String, forPosition: String?) async throws {
-        var body: [String: Any] = ["time": time]
-        if let forPosition { body["forPosition"] = forPosition }
-        _ = try await send(path: "teams/\(id)/beback", method: "POST", body: body)
+    func pageTeam(id: Int, time: String, forPosition: String?, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "teams/\(id)/beback", method: "POST", body: pageBody(time, forPosition), seen: seen)
     }
 
     /// `DELETE /teams/{id}/beback` — cancel the team's page.
-    func cancelTeamPage(id: Int) async throws {
-        _ = try await send(path: "teams/\(id)/beback", method: "DELETE")
+    func cancelTeamPage(id: Int, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "teams/\(id)/beback", method: "DELETE", seen: seen)
     }
 
-    /// `POST /teams/{id}/position {position?, seen?, since?}` — move both members on position.
+    /// `POST /teams/{id}/position {position?, since?}` — move both members on position.
     /// `since` is by initials: they may have been paired while on position already.
     func moveTeamOnPosition(
-        id: Int, position: String?, seen: [String: String]? = nil, since: [String: Date]? = nil
-    ) async throws {
-        let body = positionBody(position, seen: seen, since: since?.mapValues(ISO8601Time.string))
-        _ = try await send(path: "teams/\(id)/position", method: "POST", body: body)
+        id: Int, position: String?, seen: Seen? = nil, since: [String: Date]? = nil
+    ) async throws -> Seen? {
+        let body = positionBody(position, since: since?.mapValues(ISO8601Time.string))
+        return try await write(path: "teams/\(id)/position", method: "POST", body: body, seen: seen)
     }
 
-    /// `DELETE /teams/{id}/position {seen?}` — move both members off position. Returns the same
-    /// as for one person.
-    func moveTeamOffPosition(id: Int, seen: [String: String]? = nil) async throws -> [String: String]? {
-        try await moveOff(path: "teams/\(id)/position", seen: seen)
+    /// `DELETE /teams/{id}/position` — move both members off position.
+    func moveTeamOffPosition(id: Int, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "teams/\(id)/position", method: "DELETE", seen: seen)
     }
 
     // MARK: - R2 console surface: planned positions
 
     /// `POST /positions/planned {position, time, overwrite?}` — create (201). A 409
     /// (`.conflict`) means one already exists for the position — retry with overwrite.
-    func createPlanned(position: String, time: String, overwrite: Bool) async throws {
+    func createPlanned(position: String, time: String, overwrite: Bool, seen: Seen? = nil) async throws -> Seen? {
         var body: [String: Any] = ["position": position, "time": time]
         if overwrite { body["overwrite"] = true }
-        _ = try await send(path: "positions/planned", method: "POST", body: body)
+        return try await write(path: "positions/planned", method: "POST", body: body, seen: seen)
     }
 
     /// `POST /positions/planned/{id}/assign` — assign a controller **or** a team (exactly
     /// one) and page them in one action; `adoptExistingBeBack` reconciles a direct page.
     func assignPlanned(
         id: Int, controllerInitials: String? = nil, teamId: Int? = nil,
-        adoptExistingBeBack: Bool = false
-    ) async throws {
+        adoptExistingBeBack: Bool = false, seen: Seen? = nil
+    ) async throws -> Seen? {
         var body: [String: Any] = [:]
         if let controllerInitials { body["controllerInitials"] = controllerInitials }
         if let teamId { body["teamId"] = teamId }
         if adoptExistingBeBack { body["adoptExistingBeBack"] = true }
-        _ = try await send(path: "positions/planned/\(id)/assign", method: "POST", body: body)
+        return try await write(path: "positions/planned/\(id)/assign", method: "POST", body: body, seen: seen)
     }
 
     /// `DELETE /positions/planned/{id}` — cancel the entry (cascades any page it made).
-    func cancelPlanned(id: Int) async throws {
-        _ = try await send(path: "positions/planned/\(id)", method: "DELETE")
+    func cancelPlanned(id: Int, seen: Seen? = nil) async throws -> Seen? {
+        try await write(path: "positions/planned/\(id)", method: "DELETE", seen: seen)
     }
 
     // MARK: - Authenticated request choke point
+
+    /// A write to the board, and the new marks from its answer.
+    private func write(path: String, method: String, body: [String: Any]? = nil, seen: Seen?) async throws -> Seen? {
+        let data = try await send(path: path, method: method, body: with(seen, body))
+        return (try? JSONDecoder().decode(SeenEnvelope.self, from: data))?.seen
+    }
+
+    private func with(_ seen: Seen?, _ body: [String: Any]?) -> [String: Any]? {
+        guard let seen else { return body }
+        return (body ?? [:]).merging(["seen": seen.json]) { own, _ in own }
+    }
 
     /// The mutation flavor: run through `perform`, return the 2xx body or map the
     /// error. Empty-body POSTs send `{}` (contract §3).
@@ -410,7 +415,7 @@ final class APIClient: @unchecked Sendable {
         switch status {
         case 403: return .forbidden(code: code, message: message)
         case 404: return .notFound(message: message)
-        case 409: return .conflict(code: code, message: message)
+        case 409: return .conflict(code: code, message: message, current: body?.current)
         case 410: return .upgradeRequired
         default: return .server(status: status, code: code, message: message)
         }

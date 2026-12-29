@@ -21,11 +21,13 @@ struct Facility {
     /// planned positions).
     var trainingTeams: [TrainingTeam]
     var plannedPositions: [PlannedPosition]
+    /// The server's mark for which plans there are. Nil from an older server.
+    var plansRev: String? = nil
 }
 
 extension Facility: Decodable {
     enum CodingKeys: String, CodingKey {
-        case name, lat, lon, timeZone, areas, trainingTeams, plannedPositions
+        case name, lat, lon, timeZone, areas, trainingTeams, plannedPositions, plansRev
     }
 
     init(from decoder: Decoder) throws {
@@ -37,6 +39,7 @@ extension Facility: Decodable {
         areas = (try? c.decode(LossyArray<Area>.self, forKey: .areas))?.elements ?? []
         trainingTeams = (try? c.decode(LossyArray<TrainingTeam>.self, forKey: .trainingTeams))?.elements ?? []
         plannedPositions = (try? c.decode(LossyArray<PlannedPosition>.self, forKey: .plannedPositions))?.elements ?? []
+        plansRev = try? c.decode(String.self, forKey: .plansRev)
     }
 }
 

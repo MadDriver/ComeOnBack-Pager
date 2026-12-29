@@ -28,9 +28,10 @@ extension ConsoleAction {
     private func isDone(on board: Facility) -> Bool {
         switch self {
         case .page(let target, let beBack):
-            // Repeating the page they already had looks the same whether or not it went out.
+            // Repeating the page they already had only shows by when it was sent, and an older
+            // server doesn't say that.
             return target.members.allSatisfy { board.current($0)?.isPaged(beBack) == true }
-                && !target.members.allSatisfy { $0.isPaged(beBack) }
+                && !target.members.allSatisfy { $0.isPaged(beBack) && $0.page?.sentAt == board.current($0)?.page?.sentAt }
         case .cancelPage(let target):
             return target.members.allSatisfy {
                 board.current($0).map { $0.status != .PAGED_BACK && $0.beBack == nil } ?? false
@@ -106,13 +107,14 @@ extension ConsoleAction {
         case .splitTeam(let unit):
             return board.isUnchanged(.team(unit))
         case .createPlan(let position, _, _, let existing, _, _):
-            return board.plan(forPosition: position) == existing
+            let plan = board.plan(forPosition: position)
+            return plan?.isSame(as: existing) ?? (existing == nil)
         case .assignPlan(let plan, let target):
-            return board.current(plan) == plan && board.isUnchanged(target)
+            return plan.isSame(as: board.current(plan)) && board.isUnchanged(target)
         case .adoptPlan(let plan, let controller, let page):
-            return board.current(plan) == plan && board.current(controller)?.isPaged(page) == true
+            return plan.isSame(as: board.current(plan)) && board.current(controller)?.isPaged(page) == true
         case .cancelPlan(let plan):
-            return board.current(plan) == plan
+            return plan.isSame(as: board.current(plan))
         case .sendMessage(_, let controllers, _):
             return controllers.allSatisfy { board.current($0)?.status.isSignedIn == true }
         }
@@ -120,28 +122,93 @@ extension ConsoleAction {
 }
 
 extension ConsoleAction {
-    /// What happened to the people it concerns since it was asked for: "AB has since been
-    /// paged for 10:20 LC2". Nil when it is something else that changed.
-    func change(on board: Facility) -> String? {
-        let people: [Controller]
+    /// What happened to the people and the plan it concerns since it was asked for: "AB has
+    /// since been paged for 10:20 LC2". `seen` also tells what looks the same but was changed.
+    /// Nil when it is something else that changed.
+    func change(on board: Facility, seen: Seen? = nil) -> String? {
+        var people: [Controller] = [], plan: PlannedPosition?
+        var changes = changesOfTeams(on: board)
         switch self {
         case .putBack(let off):
-            let changes = off.changes(on: board)
-            return changes.isEmpty ? nil : changes.joined(separator: ", ")
+            changes += off.changes(on: board)
         case .page(let target, _), .cancelPage(let target), .moveOnPosition(let target, _),
-             .moveOffPosition(let target), .assignPlan(_, let target):
+             .moveOffPosition(let target):
             people = target.members
+        case .assignPlan(let filled, let target):
+            (people, plan) = (target.members, filled)
+        case .adoptPlan(let filled, let controller, let page):
+            // Paged for just that since, by this very console.
+            people = board.current(controller)?.isPaged(page) == true ? [] : [controller]
+            plan = filled
         case .acknowledge(let controller):
             people = [controller]
         case .splitTeam(let unit):
             people = [unit.ojti, unit.trainee]
         case .signOut(let controllers, _):
             people = controllers.filter { board.current($0)?.status != .NOT_SIGNED_IN }
-        default:
-            return nil
+        case .pairTeam(let ojti, let trainee):
+            people = [ojti, trainee]
+        case .createPlan(let position, _, _, let existing, _, _):
+            plan = existing
+            if existing == nil, let made = board.plan(forPosition: position) {
+                changes.append("There is now a plan for \(made.position) at \(displayTime(made.time))")
+            }
+        case .cancelPlan(let cancelled):
+            plan = cancelled
+        case .signIn, .sendMessage:
+            break
         }
-        let changes = people.compactMap { $0.change(on: board) }
+        changes += people.compactMap { person in
+            person.change(on: board) ?? seen?.people[person.initials].flatMap { board.hiddenChange(of: person.initials, since: $0) }
+        }
+        if let plan, let change = plan.change(on: board) { changes.append(change) }
+        // Whoever fills the plan, or is in a team with them.
+        if changes.isEmpty, let seen {
+            changes = seen.people.sorted { $0.key < $1.key }.compactMap { board.hiddenChange(of: $0.key, since: $0.value) }
+        }
         return changes.isEmpty ? nil : changes.joined(separator: ", ")
+    }
+
+    private func changesOfTeams(on board: Facility) -> [String] {
+        switch self {
+        case .page(.team(let unit), _), .cancelPage(.team(let unit)), .moveOnPosition(.team(let unit), _),
+             .moveOffPosition(.team(let unit)), .assignPlan(_, .team(let unit)):
+            guard !board.trainingTeams.contains(where: { $0.id == unit.id }) else { return [] }
+            return ["\(unit.ojti.initials) and \(unit.trainee.initials) are no longer a team"]
+        case .pairTeam(let ojti, let trainee):
+            let pair = [ojti.initials, trainee.initials]
+            return board.trainingTeams.filter { pair.contains($0.ojti) || pair.contains($0.trainee) }
+                .map { "\($0.ojti) and \($0.trainee) are now a team" }
+        default:
+            return []
+        }
+    }
+}
+
+extension Facility {
+    /// What only the server's mark tells.
+    fileprivate func hiddenChange(of initials: String, since rev: String) -> String? {
+        guard let person = allControllers.first(where: { $0.initials == initials }) else {
+            return "\(initials) is no longer on the board"
+        }
+        guard person.rev != rev, person.rev != nil else { return nil }
+        return "\(initials) has changed since"
+    }
+}
+
+extension PlannedPosition {
+    fileprivate func change(on board: Facility) -> String? {
+        guard let current = board.current(self) else {
+            return board.plan(forPosition: position) == nil ? "The \(position) plan is gone" : "\(position) has another plan now"
+        }
+        guard current != self else { return nil }
+        let has = board.people(filling: current).map(\.initials)
+        let isGiven = current.controllerInitials != controllerInitials || current.teamId != teamId
+        if isGiven, !has.isEmpty {
+            return "The \(position) plan has since been given to \(has.joined(separator: " and "))"
+        }
+        if displayTime(current.time) != displayTime(time) { return "The \(position) plan is now for \(displayTime(current.time))" }
+        return "The \(position) plan has changed since"
     }
 }
 

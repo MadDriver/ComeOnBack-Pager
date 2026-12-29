@@ -17,4 +17,13 @@ struct PlannedPosition: Identifiable, Hashable, Decodable {
     let status: String
     let controllerInitials: String?
     let teamId: Int?
+    /// As a controller's.
+    var rev: String? = nil
+
+    /// Whatever its `rev`: a server that begins to send one has not changed the plan.
+    func isSame(as other: PlannedPosition?) -> Bool {
+        var other = other
+        other?.rev = rev
+        return other == self
+    }
 }

@@ -24,6 +24,8 @@ struct ActionFailure: Identifiable, Equatable {
     /// write may have gone through and been undone, which looks the same as never having
     /// arrived. Nil when it certainly was not applied.
     var onlyAtVersion: String? = nil
+    /// What it said was on screen. While an answer is missing, trying again has to say the same.
+    var seen: Seen? = nil
     /// The board has been fetched since the attempt, so what it shows counts as evidence.
     var boardFetchedSince = false
     /// Why it was held back, when that can be put in words.

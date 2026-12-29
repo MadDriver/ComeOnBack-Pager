@@ -22,9 +22,9 @@ struct PlanView: View {
     @State private var timePicker: TimeASAPPicker = .normal
 
     @State private var attempt = UUID()
-    /// The board when the server refused, so the plan the overwrite question is about. A new
-    /// plan needs no such check: the server refuses it if the position has one.
-    @State private var askedOn: Facility?
+    /// The board when this opened, or when the server last refused: the plan that the overwrite
+    /// question is about.
+    @State private var openedOn: Facility?
 
     private let beBackMinutes = ["10", "15", "30", "40"]
 
@@ -37,12 +37,12 @@ struct PlanView: View {
     }
 
     private var planAction: ConsoleAction {
-        .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt, existing: existingPlan,
-                    overwrite: false, attempt: attempt)
+        .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt,
+                    existing: existingPlan, overwrite: false, attempt: attempt)
     }
     private var overwriteAction: ConsoleAction {
         .createPlan(position: position ?? "", time: timeString ?? "", at: timeAt,
-                    existing: (askedOn ?? pagingVM.facility)?.plan(forPosition: position ?? ""),
+                    existing: (openedOn ?? pagingVM.facility)?.plan(forPosition: position ?? ""),
                     overwrite: true, attempt: attempt)
     }
     private var working: Bool { pagingVM.isRunning(planAction) }
@@ -69,6 +69,7 @@ struct PlanView: View {
                 }
             }
             .actionBanners(ownActions: [planAction]) { dismiss() }
+            .onAppear { openedOn = openedOn ?? pagingVM.facility }
             .navigationTitle("Plan a position")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -212,7 +213,7 @@ struct PlanView: View {
         guard position != nil, timeString != nil else { return }
         let action = overwrite ? overwriteAction : planAction
         Task {
-            if await pagingVM.perform(action) { dismiss() } else { askedOn = pagingVM.facility }
+            if await pagingVM.perform(action, openedOn: openedOn) { dismiss() } else { openedOn = pagingVM.facility }
         }
     }
 }
