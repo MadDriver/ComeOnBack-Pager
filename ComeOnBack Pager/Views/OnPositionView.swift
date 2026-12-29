@@ -73,6 +73,11 @@ struct OnPositionTeamCellView: View {
         }
         .padding(.leading, Spacing.md)
         .frame(minHeight: BoardColumns.rowHeight * scale)
+        .spokenAsOne([
+            TeamLabel(unit: unit).spoken,
+            "on position \(unit.ojti.position ?? "not named")"
+                + (unit.ojti.atTime.map { " for \($0.relative(to: pagingVM.now()))" } ?? ""),
+        ])
     }
 }
 

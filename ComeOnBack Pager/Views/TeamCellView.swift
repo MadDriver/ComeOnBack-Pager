@@ -72,6 +72,20 @@ struct TeamCellView: View {
         }
         .shrinksToFit()
         .frame(minHeight: BoardColumns.rowHeight * scale)
+        .spokenAsOne(spoken)
+        .reachedByPhoneAction(unit.beBack == nil ? nil : unit.stillToCall.first) { toCall in
+            Task { await pagingVM.perform(.acknowledge(toCall)) }
+        }
+    }
+
+    private var spoken: [String?] {
+        let who = [TeamLabel(unit: unit).spoken]
+        guard let beBack = unit.beBack else {
+            return who + [unit.ojti.atTime.map { "on break \($0.relative(to: pagingVM.now()))" }]
+        }
+        let own = pagingVM.moment(of: beBack).flatMap(pagingVM.clock.timeOnThisIPad)
+        return who + RowSpeech.page(beBack, onThisIPad: own, plan: plan) + RowSpeech.acknowledged(by: unit)
+            + PageNotice.all(for: [unit.ojti, unit.trainee], serverTime: pagingVM.serverTime).map(\.text)
     }
 }
 
