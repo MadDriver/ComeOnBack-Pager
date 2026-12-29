@@ -405,4 +405,174 @@ final class SeenTests: XCTestCase {
         await viewModel.resolve(prompt, with: .adoptPlan(prompt.plan, by: controller, page: prompt.page))
         XCTAssertEqual(server.writes.last?.body["seen"] as? NSDictionary, ["people": ["AB": "r2"], "plans": ["7": "p7"]])
     }
+
+    // MARK: - Answers that arrive late
+
+    /// AB's page is refused, a colleague cancels theirs, and this board has that before the refusal.
+    func testARefusalThatArrivesLateDoesNotBringBackAnOlderBoard() async throws {
+        func ab(_ status: String, page: String? = nil, rev: String) -> String { BoardJSON.controller("AB", status, page: page, rev: rev) }
+        server.board = board(free, version: 1)
+        await viewModel.refresh()
+        let gate = DispatchSemaphore(value: 0)
+        server.writeGate = gate
+        server.write = changed(ab("PAGED_BACK", page: "10:20", rev: "r2"))
+        let target = PageTarget.controller(try person("AB"))
+        let page = Task { await viewModel.perform(.page(target, BeBack(timeString: "10:10"))) }
+        while server.writes.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        server.board = board(ab("AVAILABLE", rev: "r3"), version: 3)
+        await viewModel.refresh()
+        server.board = .offline // so that nothing repairs it at once
+        gate.signal()
+        _ = await page.value
+
+        XCTAssertEqual(try person("AB").rev, "r3")
+        XCTAssertEqual(try person("AB").status, .AVAILABLE)
+    }
+
+    /// The part of the board in a refusal has no version, so the next fetch must bring it whole.
+    func testTheBoardAfterARefusalIsFetchedWhole() async throws {
+        server.board = board(free, version: 1)
+        await viewModel.refresh()
+        server.board = .offline
+        server.write = changed(BoardJSON.controller("AB", "PAGED_BACK", page: "10:20", rev: "r2"))
+        await viewModel.perform(.page(.controller(try person("AB")), BeBack(timeString: "10:10")))
+        XCTAssertEqual(try person("AB").beBack?.stringValue, "10:20")
+        server.board = board(free, version: 1)
+        await viewModel.refresh()
+        XCTAssertNil(try XCTUnwrap(server.boardFetches.last).ifNoneMatch)
+    }
+
+    /// Two fetches at once: the one asked for later was answered from the older board.
+    func testAFetchAnsweredFromAnOlderBoardIsNotShown() async throws {
+        func timed(_ rev: String, _ version: Int, _ second: String) -> StubResponse {
+            BoardJSON.board(controllers: [BoardJSON.controller("AB", "AVAILABLE", rev: rev)], version: version,
+                            serverTime: "Thu, 15 Jan 2026 10:00:\(second) GMT")
+        }
+        let firstGate = DispatchSemaphore(value: 0), secondGate = DispatchSemaphore(value: 0)
+        (server.board, server.boardGate) = (timed("newer", 2, "09"), firstGate)
+        let first = Task { await viewModel.refresh() }
+        while server.boardFetches.count < 1 { try await Task.sleep(nanoseconds: 1_000_000) }
+        (server.board, server.boardGate) = (timed("older", 1, "05"), secondGate)
+        let second = Task { await viewModel.refresh() }
+        while server.boardFetches.count < 2 { try await Task.sleep(nanoseconds: 1_000_000) }
+        firstGate.signal()
+        _ = await first.value
+        secondGate.signal()
+        _ = await second.value
+        XCTAssertEqual(try person("AB").rev, "newer")
+    }
+
+    /// An accepted page, and a colleague's change that this board shows before the answer.
+    func testAnAcceptedAnswerThatArrivesLateLeavesTheNewerBoard() async throws {
+        server.board = board(free, version: 1)
+        await viewModel.refresh()
+        let gate = DispatchSemaphore(value: 0)
+        server.writeGate = gate
+        server.write = .http(201, #"{"seen":{"people":{"AB":"r2"},"plans":{}}}"#)
+        let target = PageTarget.controller(try person("AB"))
+        let page = Task { await viewModel.perform(.page(target, BeBack(timeString: "10:10"))) }
+        while server.writes.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        server.board = board(BoardJSON.controller("AB", "AVAILABLE", rev: "r3"), version: 3)
+        await viewModel.refresh()
+        server.board = .offline
+        gate.signal()
+        _ = await page.value
+        XCTAssertEqual(try person("AB").rev, "r3")
+        server.writeGate = nil
+        server.board = board(BoardJSON.controller("AB", "AVAILABLE", rev: "r3"), version: 3)
+        await viewModel.perform(.moveOnPosition(.controller(try person("AB")), position: "LC2"))
+        XCTAssertEqual(server.writes.last?.body["seen"] as? NSDictionary, ["people": ["AB": "r3"]])
+    }
+
+    // MARK: - Another choice after a lost answer
+
+    func testAnotherPersonForAPlanIsSentWithWhatIsSeenOfThem() async throws {
+        let cd = BoardJSON.controller("CD", "AVAILABLE", rev: "cd")
+        let hole = BoardJSON.plan(7, "LC2", "10:30", rev: "p7")
+        for offlineBetween in [true, false] {
+            for arrived in [true, false] {
+                try await setUp()
+                server.board = board(free, cd, plans: [hole], version: 1)
+                await viewModel.refresh()
+                let plan = try plan(7), ab = try person("AB"), other = try person("CD")
+                server.write = .offline
+                server.board = .offline
+                await viewModel.perform(.assignPlan(plan, to: .controller(ab)))
+                let toCD = ConsoleAction.assignPlan(plan, to: .controller(other))
+                if offlineBetween { await viewModel.perform(toCD) }
+                XCTAssertEqual(server.writes.count, 1)
+
+                server.write = .ok
+                server.board = arrived
+                    ? board(BoardJSON.controller("AB", "PAGED_BACK", page: "10:30", for: "LC2", rev: "r2"), cd,
+                            plans: [BoardJSON.plan(7, "LC2", "10:30", controller: "AB", rev: "p7b")], version: 2)
+                    : board(free, cd, plans: [hole], version: 1)
+                if offlineBetween {
+                    await viewModel.retry(try XCTUnwrap(viewModel.failures.first))
+                } else {
+                    await viewModel.perform(toCD)
+                }
+                let name = "offline between: \(offlineBetween), arrived: \(arrived)"
+                if arrived {
+                    XCTAssertEqual(server.writes.count, 1, "\(name): assigned twice")
+                    XCTAssertEqual(viewModel.failures.first?.change, "The LC2 plan has since been given to AB", name)
+                } else {
+                    XCTAssertEqual(server.writes.count, 2, name)
+                    XCTAssertEqual(server.writes.last?.body["controllerInitials"] as? String, "CD", name)
+                    XCTAssertEqual(
+                        server.writes.last?.body["seen"] as? NSDictionary, ["people": ["CD": "cd"], "plans": ["7": "p7"]], name
+                    )
+                }
+            }
+        }
+    }
+
+    func testSomebodyAddedToASignOutIsSeenToo() async throws {
+        let cd = BoardJSON.controller("CD", "AVAILABLE", rev: "cd")
+        server.board = board(free, cd, version: 1)
+        await viewModel.refresh()
+        let ab = try person("AB"), other = try person("CD"), attempt = UUID()
+        server.write = .offline
+        server.board = .offline
+        await viewModel.perform(.signOut([ab], attempt: attempt))
+        await viewModel.perform(.signOut([ab, other], attempt: attempt))
+        server.write = .ok
+        server.board = board(free, cd, version: 1)
+        await viewModel.retry(try XCTUnwrap(viewModel.failures.first))
+        XCTAssertEqual(server.writes.map { $0.body["seen"] as? NSDictionary }, [
+            ["people": ["AB": "r1"]], ["people": ["AB": "r1", "CD": "cd"]],
+        ])
+    }
+
+    /// The first page may have arrived. Another time must not become a second page unseen.
+    func testAnotherTimeAfterALostPageNeverPagesTwiceUnseen() async throws {
+        server.board = board(free, version: 1)
+        await viewModel.refresh()
+        let ab = PageTarget.controller(try person("AB"))
+        server.write = .offline
+        server.board = .offline
+        await viewModel.perform(.page(ab, BeBack(timeString: "10:10", forPosition: "LC2")))
+        await viewModel.perform(.page(ab, BeBack(timeString: "10:20", forPosition: "LC2")))
+        server.write = .ok
+        server.board = board(BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", for: "LC2", rev: "r2"), version: 2)
+        if let failure = viewModel.failures.first { await viewModel.retry(failure) }
+        XCTAssertEqual(server.writes.count, 1)
+        XCTAssertEqual(viewModel.failures.first?.change, "AB has since been paged for 10:10 LC2")
+    }
+
+    // MARK: - A plan that is gone
+
+    func testAfterCancellingAPlanItsPersonCanBePagedAtOnce() async throws {
+        server.board = board(
+            BoardJSON.controller("AB", "PAGED_BACK", page: "10:10", for: "LC2", rev: "r1"),
+            plans: [BoardJSON.plan(7, "LC2", "10:10", controller: "AB", rev: "p7")]
+        )
+        await viewModel.refresh()
+        let ab = PageTarget.controller(try person("AB"))
+        server.board = .offline
+        server.write = .http(200, #"{"seen":{"people":{"AB":"r2"},"plans":{}}}"#)
+        await viewModel.perform(.cancelPlan(try plan(7)))
+        await viewModel.perform(.page(ab, BeBack(timeString: "10:30", forPosition: "LC1")))
+        XCTAssertEqual(server.writes.last?.body["seen"] as? NSDictionary, ["people": ["AB": "r2"]])
+    }
 }
